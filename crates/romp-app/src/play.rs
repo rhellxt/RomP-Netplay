@@ -1421,7 +1421,6 @@ impl Game {
     fn start_netplay_host(
         &self,
         room_name: String,
-        player_name: String,
         max_players: i32,
         quality_index: i32,
         room_password: String,
@@ -1430,16 +1429,15 @@ impl Game {
             return;
         };
         let room_name = room_name.trim().to_string();
-        let player_name = player_name.trim().to_string();
         if room_name.is_empty() {
             self.primary()
                 .set_netplay_error("Enter a room name.".into());
             return;
         }
-        let player_name = if player_name.is_empty() {
+        let player_name = if launch.default_player_name.trim().is_empty() {
             "Host".to_string()
         } else {
-            player_name
+            launch.default_player_name.trim().to_string()
         };
 
         let ui = self.primary();
@@ -2400,15 +2398,9 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     });
     window.on_start_netplay_host({
         let with = with.clone();
-        move |room, player, max_players, quality, room_pw| {
+        move |room, max_players, quality, room_pw| {
             with(&|g| {
-                g.start_netplay_host(
-                    room.to_string(),
-                    player.to_string(),
-                    max_players,
-                    quality,
-                    room_pw.to_string(),
-                );
+                g.start_netplay_host(room.to_string(), max_players, quality, room_pw.to_string());
             });
         }
     });

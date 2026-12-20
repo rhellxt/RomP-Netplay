@@ -2,6 +2,10 @@
 # Unmaintained crates are reported for the ones RomP depends on itself. One that comes in through
 # another crate is that crate's to replace. Vulnerabilities are reported wherever they are.
 unmaintained = "workspace"
+ignore = [
+    # Transitive dependency of `webrtc` (`curve25519-dalek` AVX-512 backend); no patched semver release yet.
+    "RUSTSEC-2026-0620",
+]
 
 [licenses]
 allow = [

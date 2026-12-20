@@ -601,7 +601,7 @@ export component GameWindow inherits Window {
     in property <string> netplay-status;
     in property <string> netplay-error;
     in-out property <string> netplay-room-name;
-    in-out property <string> netplay-player-name;
+    in property <string> netplay-player-name;
     in-out property <int> netplay-max-players: 4;
     in-out property <int> netplay-quality: 1;
     in-out property <string> netplay-room-password;
@@ -610,7 +610,7 @@ export component GameWindow inherits Window {
     in-out property <string> netplay-chat-input;
     callback open-netplay();
     callback close-netplay();
-    callback start-netplay-host(string, string, int, int, string);
+    callback start-netplay-host(string, int, int, string);
     callback stop-netplay-host();
     callback set-netplay-quality(int);
     callback send-netplay-chat(string);
@@ -1038,10 +1038,13 @@ export component GameWindow inherits Window {
                 }
                 if !root.netplay-hosting: VerticalLayout {
                     spacing: 6px;
+                    Row {
+                        spacing: 6px;
+                        Text { horizontal-alignment: Locale.start; text: @tr("Hosting as"); font-size: Theme.font-small; color: Theme.text-muted; }
+                        Text { horizontal-alignment: Locale.start; text: root.netplay-player-name; font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; overflow: elide; }
+                    }
                     Text { horizontal-alignment: Locale.start; text: @tr("Room name (required)"); font-size: Theme.font-small; color: Theme.text-secondary; }
                     LineEdit { text <=> root.netplay-room-name; placeholder-text: @tr("Enter a room name"); }
-                    Text { horizontal-alignment: Locale.start; text: @tr("Player name"); font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-player-name; placeholder-text: @tr("Your name"); }
                     Stepper {
                         label: @tr("Max players");
                         value: root.netplay-max-players + "";
@@ -1068,7 +1071,6 @@ export component GameWindow inherits Window {
                             clicked => {
                                 root.start-netplay-host(
                                     root.netplay-room-name,
-                                    root.netplay-player-name,
                                     root.netplay-max-players,
                                     root.netplay-quality,
                                     root.netplay-room-password,
