@@ -1029,6 +1029,63 @@ msgid "{} on GitHub"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Open Rooms"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Host Room"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Hosting as"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+#: crates/romp-app/ui/app.slint
+msgid "Player"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Room name (required)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Enter a room name"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Max players"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Stream quality"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Low"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Balanced"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "High"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Room password (optional)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Leave empty for public room"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Host & Play"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "No open Netplay rooms found."
 msgstr ""
 
@@ -1046,10 +1103,6 @@ msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "Joining as"
-msgstr ""
-
-#: crates/romp-app/ui/app.slint
-msgid "Player"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
@@ -1079,6 +1132,12 @@ msgstr ""
 
 #: crates/romp-app/ui/game.slint
 msgid "Restart"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+msgid "Netplay (Host)"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
@@ -1191,30 +1250,6 @@ msgid "Retry"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-msgid "Netplay (Host)"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Hosting as"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Room name (required)"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Enter a room name"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Max players"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Stream quality"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
 msgid "Low (1 Mbps · 30 fps)"
 msgstr ""
 
@@ -1224,14 +1259,6 @@ msgstr ""
 
 #: crates/romp-app/ui/game.slint
 msgid "Balanced (2 Mbps · 60 fps)"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Room password (optional)"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
-msgid "Leave empty for public room"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint

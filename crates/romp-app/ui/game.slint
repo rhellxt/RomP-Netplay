@@ -244,25 +244,35 @@ component GameMenu inherits Rectangle {
     in property <string> look-label;
     callback open-look();
     in property <bool> netplay-available;
+    in property <bool> netplay-hosting;
     in property <string> netplay-label;
+    in property <[string]> netplay-players;
+    in property <[string]> netplay-chat;
+    in-out property <string> netplay-chat-input;
     callback open-netplay();
+    callback send-netplay-chat(string);
 
     property <bool> keyboard: root.menu-key == "Esc";
 
     background: Theme.scrim;
     TouchArea { }
-    Rectangle {
-        width: 360px;
+    HorizontalLayout {
+        width: root.netplay-hosting ? min(parent.width - 32px, 680px) : 360px;
         height: menu.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        background: Theme.surface-raised;
-        border-radius: 16px;
-        border-width: 1px;
-        border-color: Theme.border-subtle;
-        drop-shadow-blur: 32px;
-        drop-shadow-color: Theme.shadow;
-        menu := VerticalLayout {
+        spacing: 12px;
+
+        Rectangle {
+            width: 360px;
+            height: menu.preferred-height;
+            background: Theme.surface-raised;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: Theme.shadow;
+            menu := VerticalLayout {
             padding: 12px;
             padding-top: 14px;
             spacing: 2px;
@@ -347,6 +357,55 @@ component GameMenu inherits Rectangle {
                     clicked => { root.restart(); }
                 }
             }
+            if root.netplay-available: Rectangle {
+                height: 34px;
+                border-radius: Theme.radius;
+                background: np-touch.pressed ? Theme.pressed : np-touch.has-hover ? Theme.accent-soft : root.netplay-hosting ? Theme.accent-soft : Theme.surface-muted;
+                border-width: 1px;
+                border-color: root.netplay-hosting ? Theme.accent : Theme.accent.with-alpha(0.45);
+                animate background { duration: 100ms; }
+                accessible-role: button;
+                accessible-label: root.netplay-label != "" ? root.netplay-label : @tr("Netplay (Host)");
+                accessible-action-default => { root.open-netplay(); }
+                np-touch := TouchArea { clicked => { root.open-netplay(); } }
+                Row {
+                    cross-axis-alignment: CrossAxisAlignment.center;
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Image {
+                        source: @image-url("icons/players-two.svg");
+                        width: 18px;
+                        height: 18px;
+                        colorize: root.netplay-hosting ? Theme.success : Theme.accent;
+                    }
+                    if root.netplay-hosting: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: Theme.success;
+                        }
+                    }
+                    Text {
+                        horizontal-alignment: Locale.start;
+                        text: root.netplay-label != "" ? root.netplay-label : @tr("Netplay (Host)");
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        font-size: Theme.font-body-large;
+                        font-weight: 600;
+                        color: Theme.text-strong;
+                    }
+                    Text {
+                        text: "›";
+                        vertical-alignment: center;
+                        font-size: Theme.font-title;
+                        color: Theme.text-secondary;
+                    }
+                }
+            }
             MenuRow {
                 text: root.states ? @tr("Save states") : @tr("Save states  ·  Not with this emulator");
                 icon: @image-url("icons/save.svg");
@@ -410,12 +469,6 @@ component GameMenu inherits Rectangle {
                 focused: root.focused-item == 10 + root.ports.length;
                 step(d) => { root.step-disc(d); }
             }
-            if root.netplay-available: MenuRow {
-                text: root.netplay-label != "" ? root.netplay-label : "Netplay (Host)";
-                icon: @image-url("icons/players-two.svg");
-                focused: false;
-                clicked => { root.open-netplay(); }
-            }
             MenuDivider { }
             MenuRow {
                 text: @tr("Quit game");
@@ -432,6 +485,108 @@ component GameMenu inherits Rectangle {
                 wrap: word-wrap;
                 height: self.preferred-height + 6px;
                 vertical-alignment: bottom;
+            }
+        }
+        }
+
+        if root.netplay-hosting: Rectangle {
+            horizontal-stretch: 1;
+            min-width: 240px;
+            height: menu.preferred-height;
+            background: Theme.surface-raised;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: Theme.shadow;
+            clip: true;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+
+                Row {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: Theme.success;
+                        }
+                    }
+                    Text {
+                        horizontal-alignment: Locale.start;
+                        text: @tr("Room chat");
+                        font-size: Theme.font-subtitle;
+                        font-weight: 700;
+                        color: Theme.text-strong;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.netplay-players.length + "";
+                        font-size: Theme.font-caption;
+                        font-weight: 600;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: Theme.surface-muted;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 4px;
+                            alignment: start;
+                            if root.netplay-chat.length == 0: Text {
+                                text: @tr("No messages yet.");
+                                font-size: Theme.font-caption;
+                                color: Theme.text-muted;
+                            }
+                            for line in root.netplay-chat: Text {
+                                horizontal-alignment: Locale.start;
+                                text: line;
+                                font-size: Theme.font-small;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    spacing: 6px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.netplay-chat-input;
+                        placeholder-text: @tr("Type a message…");
+                        accepted(t) => {
+                            if t != "" {
+                                root.send-netplay-chat(t);
+                                root.netplay-chat-input = "";
+                            }
+                        }
+                    }
+                    Button {
+                        text: @tr("Send");
+                        enabled: root.netplay-chat-input != "";
+                        clicked => {
+                            root.send-netplay-chat(root.netplay-chat-input);
+                            root.netplay-chat-input = "";
+                        }
+                    }
+                }
             }
         }
     }
@@ -758,8 +913,13 @@ export component GameWindow inherits Window {
             look-label: root.look-label;
             open-look => { root.open-look(); }
             netplay-available: root.netplay-available;
+            netplay-hosting: root.netplay-hosting;
             netplay-label: root.netplay-label;
+            netplay-players: root.netplay-players;
+            netplay-chat: root.netplay-chat;
+            netplay-chat-input <=> root.netplay-chat-input;
             open-netplay => { root.open-netplay(); }
+            send-netplay-chat(t) => { root.send-netplay-chat(t); }
             cycle-port(i, step) => { root.cycle-port(i, step); }
             disc-label: root.disc-label;
             step-disc(d) => { root.step-disc(d); }

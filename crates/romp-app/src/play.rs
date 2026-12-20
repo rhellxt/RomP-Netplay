@@ -47,6 +47,15 @@ pub enum GraphicsFailure {
 
 pub type GraphicsFailed = Box<dyn Fn(GraphicsFailure)>;
 
+/// Optional room parameters to automatically open a Netplay host room as soon as the game boots.
+#[derive(Clone)]
+pub struct NetplayAutoHost {
+    pub room_name: String,
+    pub max_players: i32,
+    pub quality_index: i32,
+    pub room_password: String,
+}
+
 /// RomM session details needed to host a Netplay room from inside a running game.
 #[derive(Clone)]
 pub struct NetplayLaunch {
@@ -56,6 +65,7 @@ pub struct NetplayLaunch {
     pub game_id: i64,
     pub default_room_name: String,
     pub default_player_name: String,
+    pub auto_host: Option<NetplayAutoHost>,
 }
 
 type NetplayAuthReady = Result<romp_netplay::HostConfig, String>;
@@ -1835,6 +1845,24 @@ pub fn launch(
     }
     game.apply_look();
     game.apply_popups();
+
+    if let Some(auto) = game
+        .netplay_launch
+        .as_ref()
+        .and_then(|np| np.auto_host.clone())
+    {
+        let ui = game.primary();
+        ui.set_netplay_room_name(auto.room_name.clone().into());
+        ui.set_netplay_max_players(auto.max_players);
+        ui.set_netplay_quality(auto.quality_index);
+        ui.set_netplay_room_password(auto.room_password.clone().into());
+        game.start_netplay_host(
+            auto.room_name,
+            auto.max_players,
+            auto.quality_index,
+            auto.room_password,
+        );
+    }
 
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(4), {

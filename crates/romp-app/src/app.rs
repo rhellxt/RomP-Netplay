@@ -158,6 +158,7 @@ struct Controller {
     guest_session: RefCell<Option<crate::netplay_guest::GuestSession>>,
     netplay_rooms: RefCell<Vec<game::NetplayRoomEntry>>,
     netplay_lobby_mode: Cell<bool>,
+    pending_netplay_host: RefCell<Option<(i64, crate::play::NetplayAutoHost)>>,
     session: RefCell<Option<activity::Session>>,
     notifications: RefCell<Vec<crate::romm::types::RemoteNotification>>,
     notifications_timer: RefCell<Option<Timer>>,
@@ -306,6 +307,7 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
         guest_session: RefCell::new(None),
         netplay_rooms: RefCell::new(Vec::new()),
         netplay_lobby_mode: Cell::new(false),
+        pending_netplay_host: RefCell::new(None),
         session: RefCell::new(None),
         notifications: RefCell::default(),
         notifications_timer: RefCell::new(None),
@@ -530,6 +532,16 @@ impl Controller {
         ui.on_open_netplay_lobby(|| with_controller(|c| c.open_netplay_lobby()));
         ui.on_open_netplay_rooms(|| with_controller(|c| c.open_netplay_rooms()));
         ui.on_refresh_netplay_rooms(|| with_controller(|c| c.refresh_netplay_rooms()));
+        ui.on_host_netplay_and_play(|room_name, max_players, quality, room_pass| {
+            with_controller(|c| {
+                c.host_netplay_and_play(
+                    room_name.to_string(),
+                    max_players,
+                    quality,
+                    room_pass.to_string(),
+                );
+            });
+        });
         ui.on_join_netplay_room(|index, room_pass| {
             if let Ok(index) = usize::try_from(index) {
                 with_controller(|c| {

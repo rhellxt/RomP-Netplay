@@ -277,6 +277,10 @@ msgid "Updating {name}…"
 msgstr ""
 
 #: crates/romp-app/src/app/game.rs
+msgid "Enter a room name."
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
 msgid "Netplay Lobby"
 msgstr ""
 

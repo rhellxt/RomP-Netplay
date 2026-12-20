@@ -1710,6 +1710,12 @@ impl Controller {
                     .upgrade()
                     .map(|u| u.get_user_label().to_string())
                     .unwrap_or_default();
+                let auto_host = self
+                    .pending_netplay_host
+                    .borrow_mut()
+                    .take()
+                    .filter(|(gid, _)| *gid == detail.id)
+                    .map(|(_, cfg)| cfg);
                 play::NetplayLaunch {
                     rt: self.shared.rt.handle().clone(),
                     base_url: client.base().clone(),
@@ -1721,6 +1727,7 @@ impl Controller {
                     } else {
                         user
                     },
+                    auto_host,
                 }
             }),
             screenshot_taken: {
@@ -2000,11 +2007,58 @@ impl Controller {
         let Some(ui) = self.ui() else {
             return false;
         };
+        let can_host = !lobby_mode
+            && self
+                .current_game()
+                .map(|d| {
+                    ui.get_game_downloaded()
+                        && !ui.get_game_busy()
+                        && core_for_platform(&d.platform_slug).is_some()
+                })
+                .unwrap_or(false);
         self.netplay_lobby_mode.set(lobby_mode);
         ui.set_netplay_dialog_title(title.into());
+        ui.set_netplay_can_host(can_host);
+        ui.set_netplay_host_tab(false);
+        ui.set_netplay_host_room_name("".into());
+        ui.set_netplay_host_password("".into());
         ui.set_netplay_error("".into());
         ui.set_netplay_dialog_open(true);
         true
+    }
+
+    pub(super) fn host_netplay_and_play(
+        &self,
+        room_name: String,
+        max_players: i32,
+        quality_index: i32,
+        room_password: String,
+    ) {
+        let Some(detail) = self.current_game() else {
+            return;
+        };
+        let room_name = room_name.trim().to_string();
+        if room_name.is_empty() {
+            if let Some(ui) = self.ui() {
+                ui.set_netplay_error(tr!("Enter a room name.").into());
+            }
+            return;
+        }
+        *self.pending_netplay_host.borrow_mut() = Some((
+            detail.id,
+            play::NetplayAutoHost {
+                room_name,
+                max_players: max_players.clamp(2, 4),
+                quality_index: quality_index.clamp(0, 2),
+                room_password: room_password.trim().to_string(),
+            },
+        ));
+        if let Some(ui) = self.ui() {
+            ui.set_netplay_dialog_open(false);
+            ui.set_netplay_host_tab(false);
+            ui.set_netplay_error("".into());
+        }
+        self.play_game();
     }
 
     pub(super) fn open_netplay_lobby(&self) {
