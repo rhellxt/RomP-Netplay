@@ -12,7 +12,7 @@ use crate::{LookRow, PortRow};
 use anyhow::Context;
 use romp_proto::msg::{AppMsg, RunnerMsg};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
-use slint::{ModelRc, VecModel};
+use slint::{Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -333,6 +333,7 @@ struct Game {
         std::sync::mpsc::Receiver<NetplayAuthReady>,
     ),
     netplay_remote_ports: RefCell<HashSet<u8>>,
+    netplay_chat: Rc<VecModel<slint::SharedString>>,
 }
 
 const MENU_RESUME: i32 = 0;
@@ -1422,6 +1423,7 @@ impl Game {
         room_name: String,
         player_name: String,
         max_players: i32,
+        quality_index: i32,
         room_password: String,
     ) {
         let Some(launch) = self.netplay_launch.clone() else {
@@ -1444,6 +1446,7 @@ impl Game {
         ui.set_netplay_error("".into());
         ui.set_netplay_connecting(true);
         ui.set_netplay_status("Connecting to RomM Netplay…".into());
+        self.netplay_chat.set_vec(Vec::new());
 
         let auth = match launch.token {
             Some(token) => romp_netplay::NetplayAuth::BearerToken(token),
@@ -1457,8 +1460,33 @@ impl Game {
             player_name,
             max_players: u32::try_from(max_players).unwrap_or(4).clamp(2, 4),
             password: (!room_password.trim().is_empty()).then(|| room_password.trim().to_string()),
+            quality: romp_netplay::StreamQuality::from_index(quality_index),
             ice_servers: Vec::new(),
         }));
+    }
+
+    fn send_netplay_chat(&self, message: String) {
+        let trimmed = message.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(host) = self.netplay_host.borrow().as_ref() {
+            host.send_chat(trimmed.to_string());
+            let name = self.primary().get_netplay_player_name().to_string();
+            let who = if name.trim().is_empty() {
+                "Host"
+            } else {
+                name.trim()
+            };
+            self.push_netplay_chat(format!("{who}: {trimmed}"));
+        }
+    }
+
+    fn push_netplay_chat(&self, line: String) {
+        if self.netplay_chat.row_count() >= 40 {
+            self.netplay_chat.remove(0);
+        }
+        self.netplay_chat.push(line.into());
     }
 
     fn stop_netplay_host(&self) {
@@ -1551,6 +1579,13 @@ impl Game {
                 }
                 romp_netplay::HostEvent::PeerState { socket_id, state } => {
                     tracing::info!(peer = %socket_id, state = %state, "netplay peer state");
+                }
+                romp_netplay::HostEvent::Chat(chat) => {
+                    let line = format!("{}: {}", chat.player_name, chat.message);
+                    self.push_netplay_chat(line.clone());
+                    if !self.netplay_open.get() {
+                        flash(ui, line);
+                    }
                 }
                 romp_netplay::HostEvent::Error(err) => {
                     self.stop_netplay_host();
@@ -1760,8 +1795,11 @@ pub fn launch(
             netplay_events: std::sync::mpsc::channel(),
             netplay_auth: std::sync::mpsc::channel(),
             netplay_remote_ports: RefCell::default(),
+            netplay_chat: Rc::new(VecModel::default()),
         }
     });
+    game.primary()
+        .set_netplay_chat(ModelRc::from(game.netplay_chat.clone()));
     let _ = game
         .controls
         .borrow_mut()
@@ -2355,16 +2393,21 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     });
     window.on_start_netplay_host({
         let with = with.clone();
-        move |room, player, max_players, room_pw| {
+        move |room, player, max_players, quality, room_pw| {
             with(&|g| {
                 g.start_netplay_host(
                     room.to_string(),
                     player.to_string(),
                     max_players,
+                    quality,
                     room_pw.to_string(),
                 );
             });
         }
+    });
+    window.on_send_netplay_chat({
+        let with = with.clone();
+        move |msg| with(&|g| g.send_netplay_chat(msg.to_string()))
     });
     window.on_stop_netplay_host({
         let with = with.clone();

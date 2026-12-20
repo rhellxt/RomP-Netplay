@@ -243,6 +243,47 @@ pub enum IceUrls {
     Multiple(Vec<String>),
 }
 
+/// Room chat message carried over Socket.IO `data-message` (compatible with EmulatorJS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub player_name: String,
+    pub message: String,
+}
+
+impl ChatMessage {
+    /// Parses an EmulatorJS `data-message` JSON payload containing `{"chat-message": {...}}`.
+    pub fn from_data_message(value: &serde_json::Value) -> Option<Self> {
+        let obj = value.get("chat-message")?;
+        let message = obj.get("message")?.as_str()?.trim();
+        if message.is_empty() {
+            return None;
+        }
+        let player_name = obj
+            .get("player_name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Player")
+            .to_string();
+        Some(Self {
+            player_name,
+            message: message.to_string(),
+        })
+    }
+
+    /// Encodes a room-wide chat payload in EmulatorJS's exact `data-message` format.
+    pub fn to_data_message(userid: &str, player_name: &str, message: &str) -> serde_json::Value {
+        serde_json::json!({
+            "chat-message": {
+                "from": userid,
+                "to": "all",
+                "player_name": player_name,
+                "message": message,
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

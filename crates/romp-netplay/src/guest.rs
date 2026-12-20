@@ -14,8 +14,8 @@ use crate::input::{diff_pad_state, DataChannelMessage, InputEvent};
 use crate::media::{AudioDecoder, DecodedVideoFrame, VideoDecoder};
 use crate::new_uuid_v4;
 use crate::protocol::{
-    IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster, RoomExtra,
-    RoomRequest,
+    ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster,
+    RoomExtra, RoomRequest,
 };
 use crate::rest::{NetplayAuth, RestClient};
 use crate::signaling::{SignalingClient, SignalingEvent};
@@ -82,6 +82,7 @@ pub enum GuestEvent {
         players: Vec<String>,
     },
     ConnectionState(String),
+    Chat(ChatMessage),
     HostLeft,
     Error(String),
     Stopped,
@@ -98,6 +99,7 @@ pub struct NetplayGuest {
     audio_queue: GuestAudioQueue,
     last_pad: Mutex<PadState>,
     input_tx: mpsc::UnboundedSender<InputEvent>,
+    chat_tx: mpsc::UnboundedSender<String>,
     shutdown_tx: Option<mpsc::UnboundedSender<()>>,
 }
 
@@ -114,6 +116,7 @@ impl NetplayGuest {
             Arc::new(Mutex::new(VecDeque::with_capacity(MAX_AUDIO_QUEUE_SAMPLES)));
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (chat_tx, chat_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
 
         let stop_bg = stop_flag.clone();
@@ -129,6 +132,7 @@ impl NetplayGuest {
                 video_bg,
                 audio_bg,
                 input_rx,
+                chat_rx,
                 shutdown_rx,
                 event_tx.clone(),
             )
@@ -149,10 +153,19 @@ impl NetplayGuest {
                 audio_queue,
                 last_pad: Mutex::new(PadState::default()),
                 input_tx,
+                chat_tx,
                 shutdown_tx: Some(shutdown_tx),
             },
             event_rx,
         )
+    }
+
+    /// Broadcasts a chat message to all players in the room.
+    pub fn send_chat(&self, message: String) {
+        let trimmed = message.trim();
+        if !trimmed.is_empty() && !self.stop_flag.load(Ordering::Relaxed) {
+            let _ = self.chat_tx.send(trimmed.to_string());
+        }
     }
 
     /// Takes the most recently decoded RGBA video frame, if a new one has arrived.
@@ -214,6 +227,7 @@ async fn run_guest_loop(
     latest_video: Arc<Mutex<Option<DecodedVideoFrame>>>,
     audio_queue: GuestAudioQueue,
     mut input_rx: mpsc::UnboundedReceiver<InputEvent>,
+    mut chat_rx: mpsc::UnboundedReceiver<String>,
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     event_tx: mpsc::UnboundedSender<GuestEvent>,
 ) -> Result<()> {
@@ -297,6 +311,12 @@ async fn run_guest_loop(
                             debug!(error = %err, "Failed to send guest input over DataChannel");
                         }
                     }
+                }
+            }
+            Some(text) = chat_rx.recv() => {
+                let payload = ChatMessage::to_data_message(&userid, &config.player_name, &text);
+                if let Err(err) = signaling.send_data_message(&payload) {
+                    debug!(error = %err, "Failed to send guest chat message");
                 }
             }
             Some(msg) = internal_rx.recv() => {
@@ -413,7 +433,12 @@ async fn run_guest_loop(
                         let _ = event_tx.send(GuestEvent::Error("Signaling disconnected".into()));
                         break;
                     }
-                    SignalingEvent::DataMessage(_) | SignalingEvent::WebRtcSignal(_) => {}
+                    SignalingEvent::DataMessage(msg) => {
+                        if let Some(chat) = ChatMessage::from_data_message(&msg) {
+                            let _ = event_tx.send(GuestEvent::Chat(chat));
+                        }
+                    }
+                    SignalingEvent::WebRtcSignal(_) => {}
                 }
             }
         }

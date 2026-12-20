@@ -156,7 +156,8 @@ struct Controller {
     icon_requests: RefCell<HashSet<String>>,
     running: RefCell<Option<crate::play::RunningGame>>,
     guest_session: RefCell<Option<crate::netplay_guest::GuestSession>>,
-    netplay_rooms: RefCell<Vec<(String, romp_netplay::RoomSummary)>>,
+    netplay_rooms: RefCell<Vec<game::NetplayRoomEntry>>,
+    netplay_lobby_mode: Cell<bool>,
     session: RefCell<Option<activity::Session>>,
     notifications: RefCell<Vec<crate::romm::types::RemoteNotification>>,
     notifications_timer: RefCell<Option<Timer>>,
@@ -304,6 +305,7 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
         running: RefCell::new(None),
         guest_session: RefCell::new(None),
         netplay_rooms: RefCell::new(Vec::new()),
+        netplay_lobby_mode: Cell::new(false),
         session: RefCell::new(None),
         notifications: RefCell::default(),
         notifications_timer: RefCell::new(None),
@@ -525,6 +527,7 @@ impl Controller {
                 with_controller(|c| c.choose_file(index));
             }
         });
+        ui.on_open_netplay_lobby(|| with_controller(|c| c.open_netplay_lobby()));
         ui.on_open_netplay_rooms(|| with_controller(|c| c.open_netplay_rooms()));
         ui.on_refresh_netplay_rooms(|| with_controller(|c| c.refresh_netplay_rooms()));
         ui.on_join_netplay_room(|index, player, room_pass| {

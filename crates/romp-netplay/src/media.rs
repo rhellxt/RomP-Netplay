@@ -13,11 +13,58 @@ use openh264::OpenH264API;
 use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
 use tracing::info;
 
-const MAX_ENCODE_W: usize = 1280;
-const MAX_ENCODE_H: usize = 720;
-const VIDEO_BITRATE_BPS: u32 = 2_000_000;
-const VIDEO_MAX_FPS: f32 = 60.0;
 const KEYFRAME_INTERVAL_FRAMES: u32 = 120;
+
+/// Video streaming quality preset for the Netplay Host encoder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StreamQuality {
+    /// 1 Mbps, up to 30 fps, max 960x540 (best for slower connections or low CPU).
+    Low,
+    /// 2 Mbps, up to 60 fps, max 1280x720 (default).
+    #[default]
+    Balanced,
+    /// 4 Mbps, up to 60 fps, max 1280x720 (sharper 3D / fast-motion games).
+    High,
+}
+
+impl StreamQuality {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            0 => Self::Low,
+            2 => Self::High,
+            _ => Self::Balanced,
+        }
+    }
+
+    pub fn bitrate_bps(self) -> u32 {
+        match self {
+            Self::Low => 1_000_000,
+            Self::Balanced => 2_000_000,
+            Self::High => 4_000_000,
+        }
+    }
+
+    pub fn max_fps(self) -> f32 {
+        match self {
+            Self::Low => 30.0,
+            Self::Balanced | Self::High => 60.0,
+        }
+    }
+
+    pub fn max_dimensions(self) -> (usize, usize) {
+        match self {
+            Self::Low => (960, 540),
+            Self::Balanced | Self::High => (1280, 720),
+        }
+    }
+
+    pub fn min_frame_interval(self) -> std::time::Duration {
+        match self {
+            Self::Low => std::time::Duration::from_millis(33),
+            Self::Balanced | Self::High => std::time::Duration::from_millis(16),
+        }
+    }
+}
 
 /// 20 ms at 48 kHz = 960 stereo frames = 1920 interleaved `i16` samples.
 pub const OPUS_FRAME_SAMPLES_PER_CHANNEL: usize = 960;
@@ -27,6 +74,7 @@ pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 /// Encodes RGBA8888 game frames into Annex-B H.264 Constrained Baseline access units.
 pub struct VideoEncoder {
     encoder: Option<Encoder>,
+    quality: StreamQuality,
     width: usize,
     height: usize,
     yuv: YUVBuffer,
@@ -41,8 +89,13 @@ impl Default for VideoEncoder {
 
 impl VideoEncoder {
     pub fn new() -> Self {
+        Self::with_quality(StreamQuality::Balanced)
+    }
+
+    pub fn with_quality(quality: StreamQuality) -> Self {
         Self {
             encoder: None,
+            quality,
             width: 0,
             height: 0,
             yuv: YUVBuffer::new(0, 0),
@@ -68,11 +121,12 @@ impl VideoEncoder {
             return Ok(None);
         }
 
-        let (dst_w, dst_h) = target_dimensions(src_w, src_h, aspect);
+        let (max_w, max_h) = self.quality.max_dimensions();
+        let (dst_w, dst_h) = target_dimensions(src_w, src_h, aspect, max_w, max_h);
         if dst_w != self.width || dst_h != self.height || self.encoder.is_none() {
             let config = EncoderConfig::new()
-                .bitrate(BitRate::from_bps(VIDEO_BITRATE_BPS))
-                .max_frame_rate(FrameRate::from_hz(VIDEO_MAX_FPS))
+                .bitrate(BitRate::from_bps(self.quality.bitrate_bps()))
+                .max_frame_rate(FrameRate::from_hz(self.quality.max_fps()))
                 .rate_control_mode(RateControlMode::Bitrate)
                 .skip_frames(true)
                 .usage_type(UsageType::CameraVideoRealTime)
@@ -124,7 +178,13 @@ impl VideoEncoder {
 /// Computes even target dimensions matching the core's display aspect ratio (so browsers and
 /// EmulatorJS `drawVideoToCanvas` do not crop non-square-pixel consoles like SNES 256x224 @ 4:3),
 /// upscaling small retro frames by 2x vertically for sharper 4:2:0 chroma and capping at 1280x720.
-fn target_dimensions(src_w: usize, src_h: usize, aspect: f32) -> (usize, usize) {
+fn target_dimensions(
+    src_w: usize,
+    src_h: usize,
+    aspect: f32,
+    max_w: usize,
+    max_h: usize,
+) -> (usize, usize) {
     let mut display_aspect = if aspect.is_finite() && (0.25..=4.0).contains(&aspect) {
         f64::from(aspect)
     } else {
@@ -140,9 +200,9 @@ fn target_dimensions(src_w: usize, src_h: usize, aspect: f32) -> (usize, usize) 
     let mut h = if src_h < 360 { src_h * 2 } else { src_h };
     let mut w = (h as f64 * display_aspect).round() as usize;
 
-    if w > MAX_ENCODE_W || h > MAX_ENCODE_H {
-        let scale_w = MAX_ENCODE_W as f64 / w as f64;
-        let scale_h = MAX_ENCODE_H as f64 / h as f64;
+    if w > max_w || h > max_h {
+        let scale_w = max_w as f64 / w as f64;
+        let scale_h = max_h as f64 / h as f64;
         let scale = scale_w.min(scale_h);
         w = ((w as f64 * scale).round() as usize).max(16);
         h = ((h as f64 * scale).round() as usize).max(16);
@@ -330,19 +390,25 @@ mod tests {
     fn matches_display_aspect_for_non_square_retro_frames() {
         // SNES 256x224 whether reporting 8:7 (1.143), ~1.27 overscan, or 4:3 -> exact 4:3 (~596x448).
         for aspect in [8.0 / 7.0, 1.2736, 4.0 / 3.0] {
-            let (w, h) = target_dimensions(256, 224, aspect);
+            let (w, h) = target_dimensions(256, 224, aspect, 1280, 720);
             assert_eq!((w, h), (596, 448));
             assert!(((w as f64 / h as f64) - (4.0 / 3.0)).abs() < 0.01);
         }
 
         // PS1/Genesis 320x240 @ 4:3 -> 640x480.
-        assert_eq!(target_dimensions(320, 240, 4.0 / 3.0), (640, 480));
+        assert_eq!(
+            target_dimensions(320, 240, 4.0 / 3.0, 1280, 720),
+            (640, 480)
+        );
 
         // GBA 240x160 @ 3:2 stays 3:2.
-        assert_eq!(target_dimensions(240, 160, 1.5), (480, 320));
+        assert_eq!(target_dimensions(240, 160, 1.5, 1280, 720), (480, 320));
 
         // 1080p 16:9 -> capped to 1280x720.
-        assert_eq!(target_dimensions(1920, 1080, 16.0 / 9.0), (1280, 720));
+        assert_eq!(
+            target_dimensions(1920, 1080, 16.0 / 9.0, 1280, 720),
+            (1280, 720)
+        );
     }
 
     #[test]

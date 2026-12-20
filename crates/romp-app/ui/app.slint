@@ -25,7 +25,7 @@ export struct GameRow { cards: [GameCard], shelf: float }
 export struct Fact { label: string, value: string }
 export struct SteamRow { title: string, description: string, rarity: string, hidden: bool, icon: image }
 export struct Shot { image: image, loaded: bool }
-export struct NetplayRoomRow { session-id: string, room-name: string, host-name: string, players-label: string, has-password: bool }
+export struct NetplayRoomRow { session-id: string, game-title: string, room-name: string, host-name: string, players-label: string, has-password: bool }
 
 /// A controller button in a hint: its printed label, or a PlayStation symbol.
 component PadBadge inherits Rectangle {
@@ -1000,6 +1000,7 @@ component Library inherits Rectangle {
     callback refresh();
     callback surprise-me();
     callback open-settings();
+    callback open-netplay-lobby();
     callback open-game(int);
     in property <bool> needs-pairing;
     in property <string> pair-prompt;
@@ -1258,6 +1259,10 @@ component Library inherits Rectangle {
                     }
                     Row {
                         alignment: center;
+                        IconButton { icon: @image-url("icons/players-two.svg"); tooltip: @tr("Netplay Lobby"); enabled: !root.offline; clicked => { root.open-netplay-lobby(); } }
+                    }
+                    Row {
+                        alignment: center;
                         IconButton { icon: @image-url("icons/info.svg"); tooltip: @tr("About"); clicked => { root.open-about(); } }
                     }
                     Row {
@@ -1286,6 +1291,7 @@ component Library inherits Rectangle {
                         }
                     }
                     if root.notifications-shown: BellButton { unread: root.notifications-unread; clicked => { root.open-notifications(); } }
+                    IconButton { icon: @image-url("icons/players-two.svg"); tooltip: @tr("Netplay Lobby"); enabled: !root.offline; clicked => { root.open-netplay-lobby(); } }
                     IconButton { icon: @image-url("icons/info.svg"); tooltip: @tr("About"); clicked => { root.open-about(); } }
                     IconButton { icon: @image-url("icons/settings.svg"); tooltip: @tr("Settings"); clicked => { root.open-settings(); } }
                 }
@@ -1935,7 +1941,7 @@ component GamePage inherits FocusScope {
                                 play-installing => { root.play-installing(); }
                             }
                             if root.downloaded && !root.in-library && !root.busy: Button { text: @tr("Delete download"); clicked => { root.delete(); } }
-                            if root.netplay-available: Button { text: "Netplay…"; clicked => { root.open-netplay(); } }
+                            if root.netplay-available: Button { text: @tr("Netplay…"); clicked => { root.open-netplay(); } }
                             if root.show-collections: Button {
                                 text: root.favorite ? @tr("♥ In favorites") : @tr("♡ Add to favorites");
                                 enabled: root.can-edit-collections;
@@ -3945,12 +3951,14 @@ export component AppWindow inherits Window {
     in property <[bool]> game-files-downloaded;
     callback choose-game-file(int);
     in-out property <bool> netplay-dialog-open;
+    in property <string> netplay-dialog-title: @tr("Netplay Rooms");
     in property <bool> netplay-loading;
     in property <string> netplay-status;
     in property <string> netplay-error;
     in property <[NetplayRoomRow]> netplay-rooms;
     in-out property <string> netplay-player-name;
     in-out property <string> netplay-room-password;
+    callback open-netplay-lobby();
     callback open-netplay-rooms();
     callback refresh-netplay-rooms();
     callback join-netplay-room(int, string, string);
@@ -4119,6 +4127,7 @@ export component AppWindow inherits Window {
         sort-index <=> root.sort-index;
         sort-changed(i) => { root.sort-changed(i); }
         open-settings => { root.open-settings(); }
+        open-netplay-lobby => { root.open-netplay-lobby(); }
         focus-row: root.grid-focus-row;
         focus-top: root.grid-focus-top * 1px;
         focus-bottom: root.grid-focus-bottom * 1px;
@@ -4378,7 +4387,7 @@ export component AppWindow inherits Window {
                     spacing: 8px;
 
                     Text {
-                        text: "Netplay Rooms — " + root.game-title;
+                        text: root.netplay-dialog-title;
                         font-size: Theme.font-title;
                         font-weight: 700;
                         color: Theme.text;
@@ -4388,13 +4397,13 @@ export component AppWindow inherits Window {
                     }
 
                     Button {
-                        text: "Refresh";
+                        text: @tr("Refresh");
                         enabled: !root.netplay-loading;
                         clicked => { root.refresh-netplay-rooms(); }
                     }
 
                     Button {
-                        text: "Close";
+                        text: @tr("Close");
                         clicked => { root.netplay-dialog-open = false; }
                     }
                 }
@@ -4427,13 +4436,13 @@ export component AppWindow inherits Window {
                         padding: 16px;
 
                         Text {
-                            text: "No open Netplay rooms for this game.";
+                            text: @tr("No open Netplay rooms found.");
                             font-size: Theme.font-body;
                             color: Theme.text-muted;
                             horizontal-alignment: center;
                         }
                         Text {
-                            text: "Open a room in RomP or EmulatorJS and click Refresh.";
+                            text: @tr("Open a room in RomP or EmulatorJS and click Refresh.");
                             font-size: Theme.font-caption;
                             color: Theme.text-subtle;
                             horizontal-alignment: center;
@@ -4467,7 +4476,7 @@ export component AppWindow inherits Window {
                                         spacing: 2px;
 
                                         Text {
-                                            text: (room.has-password ? "🔒 " : "") + room.room-name;
+                                            text: (room.has-password ? "🔒 " : "") + (room.game-title != "" ? (room.game-title + "  ·  ") : "") + room.room-name;
                                             font-size: Theme.font-body;
                                             font-weight: 600;
                                             color: Theme.text;
@@ -4475,7 +4484,7 @@ export component AppWindow inherits Window {
                                         }
 
                                         Text {
-                                            text: "Host: " + room.host-name + "  •  " + room.players-label;
+                                            text: @tr("Host") + ": " + room.host-name + "  •  " + room.players-label;
                                             font-size: Theme.font-caption;
                                             color: Theme.text-muted;
                                             overflow: elide;
@@ -4486,7 +4495,7 @@ export component AppWindow inherits Window {
                                         alignment: center;
 
                                         Button {
-                                            text: "Join";
+                                            text: @tr("Join");
                                             primary: true;
                                             enabled: !root.netplay-loading;
                                             clicked => {
@@ -4513,13 +4522,13 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         Text {
-                            text: "Your player name";
+                            text: @tr("Your player name");
                             font-size: Theme.font-caption;
                             color: Theme.text-muted;
                         }
                         LineEdit {
                             text <=> root.netplay-player-name;
-                            placeholder-text: "Player";
+                            placeholder-text: @tr("Player");
                         }
                     }
 
@@ -4528,13 +4537,13 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         Text {
-                            text: "Room password (if locked)";
+                            text: @tr("Room password (if locked)");
                             font-size: Theme.font-caption;
                             color: Theme.text-muted;
                         }
                         LineEdit {
                             text <=> root.netplay-room-password;
-                            placeholder-text: "Optional";
+                            placeholder-text: @tr("Optional");
                             input-type: password;
                         }
                     }

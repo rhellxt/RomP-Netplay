@@ -10,10 +10,13 @@ use sdl3_sys::audio::{
     SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
 };
 use sdl3_sys::init::{SDL_InitSubSystem, SDL_INIT_AUDIO};
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
+    TimerMode, VecModel,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// Active Netplay Guest session window, audio stream, and 60 Hz poll timer.
@@ -33,6 +36,14 @@ struct GuestState {
     key_pad: PadState,
     prev_menu_combo: bool,
     closed: bool,
+    player_name: String,
+    player_slot: String,
+    webrtc_state: String,
+    video_size: (u32, u32),
+    fps_frames: u32,
+    fps_window: Instant,
+    fps_value: u32,
+    chat: Rc<VecModel<SharedString>>,
 }
 
 struct GuestAudioOutput {
@@ -108,6 +119,7 @@ pub fn open_guest_session(
     on_close: Box<dyn FnOnce()>,
 ) -> anyhow::Result<GuestSession> {
     let room_name = config.room_name.clone();
+    let player_name = config.player_name.clone();
     let (guest, events) = NetplayGuest::start(rt, config);
 
     let audio_queue = guest.audio_queue();
@@ -124,6 +136,9 @@ pub fn open_guest_session(
     window.set_room_name(room_name.into());
     window.set_status_text("Connecting to room...".into());
 
+    let chat = Rc::new(VecModel::<SharedString>::default());
+    window.set_chat_messages(ModelRc::from(chat.clone()));
+
     let state = Rc::new(RefCell::new(GuestState {
         guest,
         events,
@@ -134,6 +149,14 @@ pub fn open_guest_session(
         key_pad: PadState::default(),
         prev_menu_combo: false,
         closed: false,
+        player_name,
+        player_slot: "P2".into(),
+        webrtc_state: "connecting".into(),
+        video_size: (0, 0),
+        fps_frames: 0,
+        fps_window: Instant::now(),
+        fps_value: 0,
+        chat,
     }));
 
     let on_close_cell = Rc::new(RefCell::new(Some(on_close)));
@@ -188,6 +211,24 @@ pub fn open_guest_session(
                 let fs = !w.window().is_fullscreen();
                 w.window().set_fullscreen(fs);
             }
+        });
+    }
+
+    // Room chat send
+    {
+        let st = state.clone();
+        window.on_send_chat(move |text| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let guard = st.borrow();
+            guard.guest.send_chat(trimmed.to_string());
+            let line = format!("{}: {trimmed}", guard.player_name);
+            if guard.chat.row_count() >= 40 {
+                guard.chat.remove(0);
+            }
+            guard.chat.push(line.into());
         });
     }
 
@@ -251,21 +292,31 @@ pub fn open_guest_session(
                         player_index,
                         players,
                     } => {
-                        w.set_player_slot(format!("P{}", player_index + 1).into());
+                        guard.player_slot = format!("P{}", player_index + 1);
+                        w.set_player_slot(guard.player_slot.clone().into());
                         w.set_players_text(players.join("  •  ").into());
-                        w.set_status_text("Waiting for Host video stream...".into());
+                        w.set_status_text("Waiting for Host video stream…".into());
                     }
                     GuestEvent::PlayersChanged {
                         player_index,
                         players,
                     } => {
                         if let Some(idx) = player_index {
-                            w.set_player_slot(format!("P{}", idx + 1).into());
+                            guard.player_slot = format!("P{}", idx + 1);
+                            w.set_player_slot(guard.player_slot.clone().into());
                         }
                         w.set_players_text(players.join("  •  ").into());
                     }
                     GuestEvent::ConnectionState(s) => {
+                        guard.webrtc_state = s.clone();
                         w.set_status_text(format!("WebRTC: {s}").into());
+                    }
+                    GuestEvent::Chat(chat) => {
+                        let line = format!("{}: {}", chat.player_name, chat.message);
+                        if guard.chat.row_count() >= 40 {
+                            guard.chat.remove(0);
+                        }
+                        guard.chat.push(line.into());
                     }
                     GuestEvent::HostLeft => {
                         w.set_has_video(false);
@@ -281,8 +332,10 @@ pub fn open_guest_session(
                 }
             }
 
-            // 2. Display latest decoded video frame
+            // 2. Display latest decoded video frame + update rolling FPS / stats HUD
             if let Some(frame) = guard.guest.take_video_frame() {
+                guard.video_size = (frame.width, frame.height);
+                guard.fps_frames += 1;
                 let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
                     &frame.rgba,
                     frame.width,
@@ -292,6 +345,21 @@ pub fn open_guest_session(
                 if !w.get_has_video() {
                     w.set_has_video(true);
                 }
+            }
+            if guard.fps_window.elapsed() >= Duration::from_secs(1) {
+                guard.fps_value = guard.fps_frames;
+                guard.fps_frames = 0;
+                guard.fps_window = Instant::now();
+                let (vw, vh) = guard.video_size;
+                let stats = if vw > 0 && vh > 0 {
+                    format!(
+                        "{}  ·  {}×{}  ·  {} fps  ·  {}",
+                        guard.player_slot, vw, vh, guard.fps_value, guard.webrtc_state
+                    )
+                } else {
+                    format!("{}  ·  {}", guard.player_slot, guard.webrtc_state)
+                };
+                w.set_stats_text(stats.into());
             }
 
             // 2b. Push any decoded 48 kHz stereo PCM audio into SDL3 playback stream

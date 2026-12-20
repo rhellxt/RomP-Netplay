@@ -1986,11 +1986,21 @@ fn fetching_status(id: i64, name: &'static str, fetching: crate::external::Fetch
     });
 }
 
+#[derive(Clone)]
+pub(super) struct NetplayRoomEntry {
+    pub(super) session_id: String,
+    pub(super) game_id: i64,
+    pub(super) game_title: String,
+    pub(super) platform_slug: String,
+    pub(super) summary: romp_netplay::RoomSummary,
+}
+
 impl Controller {
-    pub(super) fn open_netplay_rooms(&self) {
+    fn prepare_netplay_dialog(&self, title: String, lobby_mode: bool) -> bool {
         let Some(ui) = self.ui() else {
-            return;
+            return false;
         };
+        self.netplay_lobby_mode.set(lobby_mode);
         if ui.get_netplay_player_name().is_empty() {
             let user = ui.get_user_label().to_string();
             let default_name = if user.is_empty() {
@@ -2000,24 +2010,43 @@ impl Controller {
             };
             ui.set_netplay_player_name(default_name.into());
         }
+        ui.set_netplay_dialog_title(title.into());
         ui.set_netplay_error("".into());
         ui.set_netplay_dialog_open(true);
-        self.refresh_netplay_rooms();
+        true
+    }
+
+    pub(super) fn open_netplay_lobby(&self) {
+        if self.prepare_netplay_dialog(tr!("Netplay Lobby"), true) {
+            self.refresh_netplay_rooms();
+        }
+    }
+
+    pub(super) fn open_netplay_rooms(&self) {
+        let title = self
+            .current_game()
+            .map(|d| format!("{} — {}", tr!("Netplay Rooms"), d.title))
+            .unwrap_or_else(|| tr!("Netplay Rooms"));
+        if self.prepare_netplay_dialog(title, false) {
+            self.refresh_netplay_rooms();
+        }
     }
 
     pub(super) fn refresh_netplay_rooms(&self) {
-        let Some(detail) = self.current_game() else {
+        let lobby_mode = self.netplay_lobby_mode.get();
+        let current_game = self.current_game();
+        if !lobby_mode && current_game.is_none() {
             return;
-        };
+        }
         let Some(client) = self.client.borrow().clone() else {
             if let Some(ui) = self.ui() {
-                ui.set_netplay_error("Not connected to a RomM server.".into());
+                ui.set_netplay_error(tr!("Not connected to a RomM server.").into());
             }
             return;
         };
         if let Some(ui) = self.ui() {
             ui.set_netplay_loading(true);
-            ui.set_netplay_status("Loading open rooms...".into());
+            ui.set_netplay_status(tr!("Loading open rooms…").into());
             ui.set_netplay_error("".into());
         }
         let base_url = client.base().clone();
@@ -2025,45 +2054,98 @@ impl Controller {
             Some(tok) => romp_netplay::NetplayAuth::BearerToken(tok.to_string()),
             None => romp_netplay::NetplayAuth::Anonymous,
         };
-        let game_id = detail.id;
+        let single_game = if lobby_mode { None } else { current_game };
+
         self.shared.rt.spawn(async move {
-            let result = async {
-                let rest = romp_netplay::RestClient::new(base_url, auth)?;
-                rest.list_rooms(game_id).await
-            }
-            .await;
+            let result: romp_netplay::Result<Vec<(i64, String, romp_netplay::RoomSummary)>> =
+                async {
+                    let rest = romp_netplay::RestClient::new(base_url, auth)?;
+                    if let Some(detail) = &single_game {
+                        let rooms = rest.list_rooms(detail.id).await?;
+                        Ok(rooms
+                            .into_iter()
+                            .map(|(sid, summary)| (detail.id, sid, summary))
+                            .collect())
+                    } else {
+                        let active_ids = rest.list_active_game_ids().await?;
+                        let mut all = Vec::new();
+                        for gid in active_ids {
+                            if let Ok(rooms) = rest.list_rooms(gid).await {
+                                for (sid, summary) in rooms {
+                                    all.push((gid, sid, summary));
+                                }
+                            }
+                        }
+                        Ok(all)
+                    }
+                }
+                .await;
+
             on_ui(move |c| {
-                if c.current_game_id() != Some(game_id) {
+                if c.netplay_lobby_mode.get() != lobby_mode {
                     return;
+                }
+                if let Some(detail) = &single_game {
+                    if c.current_game_id() != Some(detail.id) {
+                        return;
+                    }
                 }
                 let Some(ui) = c.ui() else {
                     return;
                 };
                 ui.set_netplay_loading(false);
                 match result {
-                    Ok(rooms) => {
-                        let entries: Vec<(String, romp_netplay::RoomSummary)> =
-                            rooms.into_iter().collect();
+                    Ok(raw_rooms) => {
+                        let store = c.shared.store.lock().unwrap();
+                        let entries: Vec<NetplayRoomEntry> = raw_rooms
+                            .into_iter()
+                            .map(|(gid, sid, summary)| {
+                                let (title, slug) = store
+                                    .game(gid)
+                                    .map(|g| (g.title, g.platform_slug))
+                                    .unwrap_or_else(|| (format!("Game #{gid}"), String::new()));
+                                NetplayRoomEntry {
+                                    session_id: sid,
+                                    game_id: gid,
+                                    game_title: title,
+                                    platform_slug: slug,
+                                    summary,
+                                }
+                            })
+                            .collect();
+                        drop(store);
                         let rows: Vec<NetplayRoomRow> = entries
                             .iter()
-                            .map(|(sid, r)| NetplayRoomRow {
-                                session_id: sid.clone().into(),
-                                room_name: r.room_name.clone().into(),
-                                host_name: r.player_name.clone().into(),
-                                players_label: format!("{}/{} players", r.current, r.max).into(),
-                                has_password: r.has_password,
+                            .map(|e| NetplayRoomRow {
+                                session_id: e.session_id.clone().into(),
+                                game_title: if lobby_mode {
+                                    e.game_title.clone().into()
+                                } else {
+                                    "".into()
+                                },
+                                room_name: e.summary.room_name.clone().into(),
+                                host_name: e.summary.player_name.clone().into(),
+                                players_label: format!(
+                                    "{}/{} players",
+                                    e.summary.current, e.summary.max
+                                )
+                                .into(),
+                                has_password: e.summary.has_password,
                             })
                             .collect();
                         let count = rows.len();
                         *c.netplay_rooms.borrow_mut() = entries;
                         ui.set_netplay_rooms(ModelRc::new(VecModel::from(rows)));
-                        ui.set_netplay_status(if count == 0 {
-                            "0 open rooms".into()
-                        } else if count == 1 {
-                            "1 open room".into()
-                        } else {
-                            format!("{count} open rooms").into()
-                        });
+                        ui.set_netplay_status(
+                            if count == 0 {
+                                tr!("0 open rooms")
+                            } else if count == 1 {
+                                tr!("1 open room")
+                            } else {
+                                format!("{count} open rooms")
+                            }
+                            .into(),
+                        );
                     }
                     Err(err) => {
                         ui.set_netplay_status("".into());
@@ -2080,10 +2162,7 @@ impl Controller {
         player_name: String,
         room_password: String,
     ) {
-        let Some(detail) = self.current_game() else {
-            return;
-        };
-        let Some((session_id, summary)) = self.netplay_rooms.borrow().get(index).cloned() else {
+        let Some(entry) = self.netplay_rooms.borrow().get(index).cloned() else {
             return;
         };
         let Some(client) = self.client.borrow().clone() else {
@@ -2094,9 +2173,6 @@ impl Controller {
             Some(tok) => romp_netplay::NetplayAuth::BearerToken(tok.to_string()),
             None => romp_netplay::NetplayAuth::Anonymous,
         };
-        let game_id = detail.id;
-        let game_title = detail.title.clone();
-        let platform_slug = detail.platform_slug.clone();
         let player_name = if player_name.trim().is_empty() {
             "Player".to_string()
         } else {
@@ -2111,18 +2187,18 @@ impl Controller {
         let config = romp_netplay::GuestConfig {
             base_url,
             auth,
-            game_id,
-            session_id,
-            room_name: summary.room_name.clone(),
+            game_id: entry.game_id,
+            session_id: entry.session_id,
+            room_name: entry.summary.room_name.clone(),
             player_name,
             password,
             ice_servers: Vec::new(),
         };
-        let mappings = self.mappings.borrow().for_console(&platform_slug);
+        let mappings = self.mappings.borrow().for_console(&entry.platform_slug);
         match crate::netplay_guest::open_guest_session(
             self.shared.rt.handle(),
             config,
-            &game_title,
+            &entry.game_title,
             self.gamepads.clone(),
             mappings,
             Box::new(|| {
@@ -2134,7 +2210,7 @@ impl Controller {
         ) {
             Ok(session) => {
                 *self.guest_session.borrow_mut() = Some(session);
-                self.start_session(game_id);
+                self.start_session(entry.game_id);
                 if let Some(ui) = self.ui() {
                     ui.set_netplay_dialog_open(false);
                     ui.set_netplay_status("".into());

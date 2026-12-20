@@ -96,6 +96,38 @@ impl RestClient {
             .map_err(|e| Error::Decode(e.to_string()))
     }
 
+    /// Fetches unique `rom_id`s currently being played via `GET /api/activity` (used by the
+    /// global Netplay Lobby to discover live rooms across all games on RomM 5.5+).
+    pub async fn list_active_game_ids(&self) -> Result<Vec<i64>> {
+        let url = self
+            .base
+            .join("api/activity")
+            .map_err(|e| Error::InvalidUrl(e.to_string()))?;
+        let mut req = self.http.get(url);
+        req = apply_auth(req, &self.auth);
+
+        let resp = req.send().await?;
+        if resp.status().as_u16() == 404 || resp.status().as_u16() == 403 {
+            return Ok(Vec::new());
+        }
+        check_status(resp.status().as_u16())?;
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        let mut ids = Vec::new();
+        if let Some(items) = body.as_array() {
+            for item in items {
+                if let Some(id) = item.get("rom_id").and_then(Value::as_i64) {
+                    if id > 0 && !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        Ok(ids)
+    }
+
     /// Reads `EJS_NETPLAY_ICE_SERVERS` from `GET /api/config` if configured on the RomM server.
     pub async fn fetch_ice_servers(&self) -> Result<Vec<IceServer>> {
         let url = self

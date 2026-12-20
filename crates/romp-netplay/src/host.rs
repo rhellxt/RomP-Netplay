@@ -10,11 +10,11 @@
 
 use crate::error::{Error, Result};
 use crate::input::{DataChannelMessage, RemotePadTracker};
-use crate::media::{AudioEncoder, VideoEncoder};
+use crate::media::{AudioEncoder, StreamQuality, VideoEncoder};
 use crate::new_uuid_v4;
 use crate::protocol::{
-    IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster, RoomExtra,
-    RoomRequest,
+    ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster,
+    RoomExtra, RoomRequest,
 };
 use crate::rest::{NetplayAuth, RestClient};
 use crate::signaling::{SignalingClient, SignalingEvent};
@@ -65,6 +65,7 @@ pub struct HostConfig {
     pub player_name: String,
     pub max_players: u32,
     pub password: Option<String>,
+    pub quality: StreamQuality,
     pub ice_servers: Vec<IceServer>,
 }
 
@@ -87,6 +88,7 @@ pub enum HostEvent {
         socket_id: String,
         state: String,
     },
+    Chat(ChatMessage),
     Error(String),
     Stopped,
 }
@@ -149,6 +151,7 @@ pub struct NetplayHost {
     stop_flag: Arc<AtomicBool>,
     video_slot: Arc<VideoSlot>,
     audio_reader: Arc<AudioReader>,
+    chat_tx: mpsc::UnboundedSender<String>,
     shutdown_tx: Option<mpsc::UnboundedSender<()>>,
     video_thread: Option<std::thread::JoinHandle<()>>,
     audio_thread: Option<std::thread::JoinHandle<()>>,
@@ -166,7 +169,9 @@ impl NetplayHost {
         let video_slot = Arc::new(VideoSlot::default());
         let keyframe_flag = Arc::new(AtomicBool::new(true));
         let has_peers = Arc::new(AtomicBool::new(false));
+        let (chat_tx, chat_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
+        let quality = config.quality;
 
         let video_track = Arc::new(TrackLocalStaticSample::new(
             RTCRtpCodecCapability {
@@ -206,7 +211,7 @@ impl NetplayHost {
             std::thread::Builder::new()
                 .name("romp-netplay-video".into())
                 .spawn(move || {
-                    video_encode_loop(stop, slot, kf, peers, track, rt_handle);
+                    video_encode_loop(stop, slot, kf, peers, track, rt_handle, quality);
                 })
                 .ok()
         };
@@ -238,6 +243,7 @@ impl NetplayHost {
                 audio_track,
                 task_kf,
                 task_peers,
+                chat_rx,
                 shutdown_rx,
                 Arc::clone(&on_event),
             )
@@ -254,9 +260,18 @@ impl NetplayHost {
             stop_flag,
             video_slot,
             audio_reader,
+            chat_tx,
             shutdown_tx: Some(shutdown_tx),
             video_thread,
             audio_thread,
+        }
+    }
+
+    /// Broadcasts a chat message to all connected players in the room.
+    pub fn send_chat(&self, message: String) {
+        let trimmed = message.trim();
+        if !trimmed.is_empty() && !self.stop_flag.load(Ordering::Relaxed) {
+            let _ = self.chat_tx.send(trimmed.to_string());
         }
     }
 
@@ -297,12 +312,11 @@ fn video_encode_loop(
     has_peers: Arc<AtomicBool>,
     track: Arc<TrackLocalStaticSample>,
     rt: tokio::runtime::Handle,
+    quality: StreamQuality,
 ) {
-    let mut encoder = VideoEncoder::new();
+    let mut encoder = VideoEncoder::with_quality(quality);
     let mut last_sent = Instant::now();
-    // Cap transmit rate to ~30 fps for smooth browser decoding and low upload bandwidth,
-    // matching EmulatorJS's 30 fps target.
-    let min_interval = Duration::from_millis(32);
+    let min_interval = quality.min_frame_interval();
 
     while !stop.load(Ordering::Relaxed) {
         let Some(frame) = slot.take_wait(&stop, Duration::from_millis(50)) else {
@@ -399,12 +413,14 @@ struct PeerEntry {
     port: Option<u8>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_host(
     config: HostConfig,
     video_track: Arc<TrackLocalStaticSample>,
     audio_track: Arc<TrackLocalStaticSample>,
     keyframe_flag: Arc<AtomicBool>,
     has_peers: Arc<AtomicBool>,
+    mut chat_rx: mpsc::UnboundedReceiver<String>,
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> Result<()> {
@@ -454,6 +470,12 @@ async fn run_host(
                 info!("Netplay Host stopping on user request");
                 break;
             }
+            Some(text) = chat_rx.recv() => {
+                let payload = ChatMessage::to_data_message(&user_id, &config.player_name, &text);
+                if let Err(err) = signaling.send_data_message(&payload) {
+                    debug!(error = %err, "Failed to send host chat message");
+                }
+            }
             ev = events.recv() => {
                 let Some(ev) = ev else {
                     break;
@@ -495,7 +517,11 @@ async fn run_host(
                         .await;
                     }
                     SignalingEvent::DataMessage(msg) => {
-                        debug!("netplay data-message: {msg}");
+                        if let Some(chat) = ChatMessage::from_data_message(&msg) {
+                            on_event(HostEvent::Chat(chat));
+                        } else {
+                            debug!("netplay data-message: {msg}");
+                        }
                     }
                     SignalingEvent::Disconnected => {
                         warn!("Netplay signaling disconnected");

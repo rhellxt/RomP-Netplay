@@ -603,12 +603,16 @@ export component GameWindow inherits Window {
     in-out property <string> netplay-room-name;
     in-out property <string> netplay-player-name;
     in-out property <int> netplay-max-players: 4;
+    in-out property <int> netplay-quality: 1;
     in-out property <string> netplay-room-password;
     in property <[string]> netplay-players;
+    in property <[string]> netplay-chat;
+    in-out property <string> netplay-chat-input;
     callback open-netplay();
     callback close-netplay();
-    callback start-netplay-host(string, string, int, string);
+    callback start-netplay-host(string, string, int, int, string);
     callback stop-netplay-host();
+    callback send-netplay-chat(string);
     callback key-event(string, bool, bool, KeyboardModifiers) -> bool;
     callback pointer(float, float, bool);
     callback focus-lost();
@@ -1003,8 +1007,8 @@ export component GameWindow inherits Window {
         background: Theme.scrim;
         TouchArea { }
         Rectangle {
-            width: min(parent.width - 32px, 440px);
-            height: min(parent.height - 48px, root.netplay-hosting ? 320px : 410px);
+            width: min(parent.width - 32px, 460px);
+            height: min(parent.height - 48px, root.netplay-hosting ? 460px : 460px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface-raised;
@@ -1019,7 +1023,7 @@ export component GameWindow inherits Window {
                     spacing: 8px;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        Text { horizontal-alignment: Locale.start; text: "Netplay (Host)"; font-size: Theme.font-subtitle; font-weight: 700; color: Theme.text-strong; }
+                        Text { horizontal-alignment: Locale.start; text: @tr("Netplay (Host)"); font-size: Theme.font-subtitle; font-weight: 700; color: Theme.text-strong; }
                         Text { horizontal-alignment: Locale.start; text: root.netplay-status; font-size: Theme.font-small; color: Theme.text-muted; overflow: elide; }
                     }
                     Button { text: @tr("Close"); clicked => { root.close-netplay(); } }
@@ -1033,23 +1037,31 @@ export component GameWindow inherits Window {
                 }
                 if !root.netplay-hosting: VerticalLayout {
                     spacing: 6px;
-                    Text { horizontal-alignment: Locale.start; text: "Room name (required)"; font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-room-name; placeholder-text: "Enter a room name"; }
-                    Text { horizontal-alignment: Locale.start; text: "Player name"; font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-player-name; placeholder-text: "Your name"; }
+                    Text { horizontal-alignment: Locale.start; text: @tr("Room name (required)"); font-size: Theme.font-small; color: Theme.text-secondary; }
+                    LineEdit { text <=> root.netplay-room-name; placeholder-text: @tr("Enter a room name"); }
+                    Text { horizontal-alignment: Locale.start; text: @tr("Player name"); font-size: Theme.font-small; color: Theme.text-secondary; }
+                    LineEdit { text <=> root.netplay-player-name; placeholder-text: @tr("Your name"); }
                     Stepper {
-                        label: "Max players";
+                        label: @tr("Max players");
                         value: root.netplay-max-players + "";
                         focused: false;
                         step(d) => { root.netplay-max-players = max(2, min(4, root.netplay-max-players + d)); }
                     }
-                    Text { horizontal-alignment: Locale.start; text: "Room password (optional)"; font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-room-password; input-type: password; placeholder-text: "Leave empty for public room"; }
+                    Stepper {
+                        label: @tr("Stream quality");
+                        value: root.netplay-quality == 0 ? @tr("Low (1 Mbps · 30 fps)")
+                            : root.netplay-quality == 2 ? @tr("High (4 Mbps · 60 fps)")
+                            : @tr("Balanced (2 Mbps · 60 fps)");
+                        focused: false;
+                        step(d) => { root.netplay-quality = max(0, min(2, root.netplay-quality + d)); }
+                    }
+                    Text { horizontal-alignment: Locale.start; text: @tr("Room password (optional)"); font-size: Theme.font-small; color: Theme.text-secondary; }
+                    LineEdit { text <=> root.netplay-room-password; input-type: password; placeholder-text: @tr("Leave empty for public room"); }
                     Row {
                         padding-top: 6px;
                         spacing: 8px;
                         Button {
-                            text: root.netplay-connecting ? "Starting…" : "Start Hosting";
+                            text: root.netplay-connecting ? @tr("Starting…") : @tr("Start Hosting");
                             primary: true;
                             enabled: !root.netplay-connecting && root.netplay-room-name != "";
                             clicked => {
@@ -1057,6 +1069,7 @@ export component GameWindow inherits Window {
                                     root.netplay-room-name,
                                     root.netplay-player-name,
                                     root.netplay-max-players,
+                                    root.netplay-quality,
                                     root.netplay-room-password,
                                 );
                             }
@@ -1064,18 +1077,73 @@ export component GameWindow inherits Window {
                     }
                 }
                 if root.netplay-hosting: VerticalLayout {
+                    vertical-stretch: 1;
                     spacing: 8px;
-                    Text { horizontal-alignment: Locale.start; text: "Players in room:"; font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }
+                    Text { horizontal-alignment: Locale.start; text: @tr("Players in room:"); font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }
                     for player[i] in root.netplay-players: Text {
                         horizontal-alignment: Locale.start;
                         text: "P" + (i + 1) + "  ·  " + player;
                         font-size: Theme.font-body;
                         color: Theme.text-strong;
                     }
+                    MenuDivider { }
+                    Text { horizontal-alignment: Locale.start; text: @tr("Room chat"); font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 90px;
+                        border-radius: 6px;
+                        background: Theme.surface-muted;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
+                                if root.netplay-chat.length == 0: Text {
+                                    text: @tr("No messages yet.");
+                                    font-size: Theme.font-caption;
+                                    color: Theme.text-muted;
+                                }
+                                for line in root.netplay-chat: Text {
+                                    horizontal-alignment: Locale.start;
+                                    text: line;
+                                    font-size: Theme.font-small;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    Row {
+                        spacing: 6px;
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> root.netplay-chat-input;
+                            placeholder-text: @tr("Type a message…");
+                            accepted(t) => {
+                                if t != "" {
+                                    root.send-netplay-chat(t);
+                                    root.netplay-chat-input = "";
+                                }
+                            }
+                        }
+                        Button {
+                            text: @tr("Send");
+                            enabled: root.netplay-chat-input != "";
+                            clicked => {
+                                root.send-netplay-chat(root.netplay-chat-input);
+                                root.netplay-chat-input = "";
+                            }
+                        }
+                    }
                     Row {
                         spacing: 8px;
                         Button {
-                            text: "Stop Hosting";
+                            text: @tr("Stop Hosting");
                             clicked => { root.stop-netplay-host(); }
                         }
                     }
