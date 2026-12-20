@@ -1715,7 +1715,7 @@ impl Controller {
                     base_url: client.base().clone(),
                     token: client.token().map(str::to_string),
                     game_id: detail.id,
-                    default_room_name: detail.title.clone(),
+                    default_room_name: String::new(),
                     default_player_name: if user.is_empty() {
                         "Host".to_string()
                     } else {
@@ -2000,9 +2000,6 @@ impl Controller {
             };
             ui.set_netplay_player_name(default_name.into());
         }
-        if ui.get_netplay_romm_user().is_empty() {
-            ui.set_netplay_romm_user(ui.get_user_label());
-        }
         ui.set_netplay_error("".into());
         ui.set_netplay_dialog_open(true);
         self.refresh_netplay_rooms();
@@ -2082,8 +2079,6 @@ impl Controller {
         index: usize,
         player_name: String,
         room_password: String,
-        romm_user: String,
-        romm_pass: String,
     ) {
         let Some(detail) = self.current_game() else {
             return;
@@ -2094,14 +2089,11 @@ impl Controller {
         let Some(client) = self.client.borrow().clone() else {
             return;
         };
-        if let Some(ui) = self.ui() {
-            ui.set_netplay_loading(true);
-            ui.set_netplay_error("".into());
-            ui.set_netplay_status("Joining room...".into());
-        }
-
         let base_url = client.base().clone();
-        let token = client.token().map(str::to_string);
+        let auth = match client.token() {
+            Some(tok) => romp_netplay::NetplayAuth::BearerToken(tok.to_string()),
+            None => romp_netplay::NetplayAuth::Anonymous,
+        };
         let game_id = detail.id;
         let game_title = detail.title.clone();
         let platform_slug = detail.platform_slug.clone();
@@ -2111,86 +2103,51 @@ impl Controller {
             player_name.trim().to_string()
         };
         let password = (!room_password.is_empty()).then_some(room_password);
-        let romm_user = romm_user.trim().to_string();
 
-        self.shared.rt.spawn(async move {
-            let auth_res: Result<romp_netplay::NetplayAuth, String> = async {
-                if !romm_user.is_empty() && !romm_pass.is_empty() {
-                    let cookie = romp_netplay::RestClient::login_session_cookie(
-                        &base_url, &romm_user, &romm_pass,
-                    )
-                    .await
-                    .map_err(|e| format!("RomM login failed: {e}"))?;
-                    Ok(match token {
-                        Some(token) => romp_netplay::NetplayAuth::Both { token, cookie },
-                        None => romp_netplay::NetplayAuth::SessionCookie(cookie),
-                    })
-                } else if let Some(tok) = token {
-                    Ok(romp_netplay::NetplayAuth::BearerToken(tok))
-                } else {
-                    Ok(romp_netplay::NetplayAuth::Anonymous)
+        if let Some(prev) = self.guest_session.borrow_mut().take() {
+            prev.close();
+            self.end_session();
+        }
+        let config = romp_netplay::GuestConfig {
+            base_url,
+            auth,
+            game_id,
+            session_id,
+            room_name: summary.room_name.clone(),
+            player_name,
+            password,
+            ice_servers: Vec::new(),
+        };
+        let mappings = self.mappings.borrow().for_console(&platform_slug);
+        match crate::netplay_guest::open_guest_session(
+            self.shared.rt.handle(),
+            config,
+            &game_title,
+            self.gamepads.clone(),
+            mappings,
+            Box::new(|| {
+                on_ui(|ctrl| {
+                    ctrl.guest_session.borrow_mut().take();
+                    ctrl.end_session();
+                });
+            }),
+        ) {
+            Ok(session) => {
+                *self.guest_session.borrow_mut() = Some(session);
+                self.start_session(game_id);
+                if let Some(ui) = self.ui() {
+                    ui.set_netplay_dialog_open(false);
+                    ui.set_netplay_status("".into());
+                    ui.set_netplay_error("".into());
                 }
             }
-            .await;
-
-            on_ui(move |c| {
-                if let Some(ui) = c.ui() {
-                    ui.set_netplay_loading(false);
+            Err(err) => {
+                if let Some(ui) = self.ui() {
+                    ui.set_netplay_status("".into());
+                    ui.set_netplay_error(format!("Failed to open Netplay window: {err}").into());
                 }
-                let auth = match auth_res {
-                    Ok(a) => a,
-                    Err(msg) => {
-                        if let Some(ui) = c.ui() {
-                            ui.set_netplay_status("".into());
-                            ui.set_netplay_error(msg.into());
-                        }
-                        return;
-                    }
-                };
-                if let Some(prev) = c.guest_session.borrow_mut().take() {
-                    prev.close();
-                }
-                let config = romp_netplay::GuestConfig {
-                    base_url,
-                    auth,
-                    game_id,
-                    session_id,
-                    room_name: summary.room_name.clone(),
-                    player_name,
-                    password,
-                    ice_servers: Vec::new(),
-                };
-                let mappings = c.mappings.borrow().for_console(&platform_slug);
-                match crate::netplay_guest::open_guest_session(
-                    c.shared.rt.handle(),
-                    config,
-                    &game_title,
-                    c.gamepads.clone(),
-                    mappings,
-                    Box::new(|| {
-                        on_ui(|ctrl| {
-                            ctrl.guest_session.borrow_mut().take();
-                        });
-                    }),
-                ) {
-                    Ok(session) => {
-                        *c.guest_session.borrow_mut() = Some(session);
-                        if let Some(ui) = c.ui() {
-                            ui.set_netplay_dialog_open(false);
-                            ui.set_netplay_status("".into());
-                        }
-                    }
-                    Err(err) => {
-                        if let Some(ui) = c.ui() {
-                            ui.set_netplay_status("".into());
-                            ui.set_netplay_error(
-                                format!("Failed to open Netplay window: {err}").into(),
-                            );
-                        }
-                    }
-                }
-            });
-        });
+            }
+        }
     }
 }
 

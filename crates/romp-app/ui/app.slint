@@ -3951,11 +3951,9 @@ export component AppWindow inherits Window {
     in property <[NetplayRoomRow]> netplay-rooms;
     in-out property <string> netplay-player-name;
     in-out property <string> netplay-room-password;
-    in-out property <string> netplay-romm-user;
-    in-out property <string> netplay-romm-pass;
     callback open-netplay-rooms();
     callback refresh-netplay-rooms();
-    callback join-netplay-room(int, string, string, string, string);
+    callback join-netplay-room(int, string, string);
     in property <int> grid-focus-row: -1;
     in-out property <length> grid-scroll <=> library.scroll-y;
     in property <float> grid-focus-top;
@@ -4364,7 +4362,7 @@ export component AppWindow inherits Window {
 
         Rectangle {
             width: min(parent.width - 48px, 520px);
-            height: min(parent.height - 48px, 560px);
+            height: min(parent.height - 48px, 460px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-large;
@@ -4496,8 +4494,6 @@ export component AppWindow inherits Window {
                                                     idx,
                                                     root.netplay-player-name,
                                                     root.netplay-room-password,
-                                                    root.netplay-romm-user,
-                                                    root.netplay-romm-pass,
                                                 );
                                             }
                                         }
@@ -4508,7 +4504,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // Join details (Player name, Room password, optional RomM login)
+                // Join details (Player name & optional Room password)
                 HorizontalLayout {
                     spacing: 8px;
 
@@ -4541,30 +4537,6 @@ export component AppWindow inherits Window {
                             placeholder-text: "Optional";
                             input-type: password;
                         }
-                    }
-                }
-
-                Text {
-                    text: "RomM session login (required on RomM 5.5 for rooms without a password; kept in memory only):";
-                    font-size: Theme.font-caption;
-                    color: Theme.text-subtle;
-                    wrap: word-wrap;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> root.netplay-romm-user;
-                        placeholder-text: "RomM username";
-                    }
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> root.netplay-romm-pass;
-                        placeholder-text: "RomM password";
-                        input-type: password;
                     }
                 }
             }

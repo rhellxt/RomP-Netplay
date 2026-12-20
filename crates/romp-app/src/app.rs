@@ -527,16 +527,10 @@ impl Controller {
         });
         ui.on_open_netplay_rooms(|| with_controller(|c| c.open_netplay_rooms()));
         ui.on_refresh_netplay_rooms(|| with_controller(|c| c.refresh_netplay_rooms()));
-        ui.on_join_netplay_room(|index, player, room_pass, romm_user, romm_pass| {
+        ui.on_join_netplay_room(|index, player, room_pass| {
             if let Ok(index) = usize::try_from(index) {
                 with_controller(|c| {
-                    c.join_netplay_room(
-                        index,
-                        player.to_string(),
-                        room_pass.to_string(),
-                        romm_user.to_string(),
-                        romm_pass.to_string(),
-                    );
+                    c.join_netplay_room(index, player.to_string(), room_pass.to_string());
                 });
             }
         });

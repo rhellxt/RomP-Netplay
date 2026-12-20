@@ -1423,8 +1423,6 @@ impl Game {
         player_name: String,
         max_players: i32,
         room_password: String,
-        login_user: String,
-        login_pass: String,
     ) {
         let Some(launch) = self.netplay_launch.clone() else {
             return;
@@ -1447,44 +1445,20 @@ impl Game {
         ui.set_netplay_connecting(true);
         ui.set_netplay_status("Connecting to RomM Netplay…".into());
 
-        let tx = self.netplay_auth.0.clone();
-        let rt = launch.rt.clone();
-        rt.spawn(async move {
-            let user = login_user.trim().to_string();
-            let pass = login_pass;
-            let cookie = if !user.is_empty() && !pass.is_empty() {
-                match romp_netplay::RestClient::login_session_cookie(&launch.base_url, &user, &pass)
-                    .await
-                {
-                    Ok(c) => Some(c),
-                    Err(e) => {
-                        let _ = tx.send(Err(format!("RomM login failed: {e}")));
-                        return;
-                    }
-                }
-            } else {
-                None
-            };
-
-            let auth = match (launch.token, cookie) {
-                (Some(token), Some(cookie)) => romp_netplay::NetplayAuth::Both { token, cookie },
-                (Some(token), None) => romp_netplay::NetplayAuth::BearerToken(token),
-                (None, Some(cookie)) => romp_netplay::NetplayAuth::SessionCookie(cookie),
-                (None, None) => romp_netplay::NetplayAuth::Anonymous,
-            };
-
-            let _ = tx.send(Ok(romp_netplay::HostConfig {
-                base_url: launch.base_url,
-                auth,
-                game_id: launch.game_id,
-                room_name,
-                player_name,
-                max_players: u32::try_from(max_players).unwrap_or(4).clamp(2, 4),
-                password: (!room_password.trim().is_empty())
-                    .then(|| room_password.trim().to_string()),
-                ice_servers: Vec::new(),
-            }));
-        });
+        let auth = match launch.token {
+            Some(token) => romp_netplay::NetplayAuth::BearerToken(token),
+            None => romp_netplay::NetplayAuth::Anonymous,
+        };
+        let _ = self.netplay_auth.0.send(Ok(romp_netplay::HostConfig {
+            base_url: launch.base_url,
+            auth,
+            game_id: launch.game_id,
+            room_name,
+            player_name,
+            max_players: u32::try_from(max_players).unwrap_or(4).clamp(2, 4),
+            password: (!room_password.trim().is_empty()).then(|| room_password.trim().to_string()),
+            ice_servers: Vec::new(),
+        }));
     }
 
     fn stop_netplay_host(&self) {
@@ -1674,7 +1648,6 @@ pub fn launch(
         ui.set_netplay_room_name(np.default_room_name.clone().into());
         ui.set_netplay_player_name(np.default_player_name.clone().into());
         ui.set_netplay_max_players(4);
-        ui.set_netplay_login_user(np.default_player_name.clone().into());
     }
     ui.set_status(tr!("Starting…").into());
     let mut windows = vec![ui];
@@ -2382,15 +2355,13 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     });
     window.on_start_netplay_host({
         let with = with.clone();
-        move |room, player, max_players, room_pw, login_user, login_pass| {
+        move |room, player, max_players, room_pw| {
             with(&|g| {
                 g.start_netplay_host(
                     room.to_string(),
                     player.to_string(),
                     max_players,
                     room_pw.to_string(),
-                    login_user.to_string(),
-                    login_pass.to_string(),
                 );
             });
         }

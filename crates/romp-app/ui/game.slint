@@ -604,12 +604,10 @@ export component GameWindow inherits Window {
     in-out property <string> netplay-player-name;
     in-out property <int> netplay-max-players: 4;
     in-out property <string> netplay-room-password;
-    in-out property <string> netplay-login-user;
-    in-out property <string> netplay-login-pass;
     in property <[string]> netplay-players;
     callback open-netplay();
     callback close-netplay();
-    callback start-netplay-host(string, string, int, string, string, string);
+    callback start-netplay-host(string, string, int, string);
     callback stop-netplay-host();
     callback key-event(string, bool, bool, KeyboardModifiers) -> bool;
     callback pointer(float, float, bool);
@@ -1006,7 +1004,7 @@ export component GameWindow inherits Window {
         TouchArea { }
         Rectangle {
             width: min(parent.width - 32px, 440px);
-            height: min(parent.height - 48px, root.netplay-hosting ? 320px : 560px);
+            height: min(parent.height - 48px, root.netplay-hosting ? 320px : 410px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface-raised;
@@ -1035,8 +1033,8 @@ export component GameWindow inherits Window {
                 }
                 if !root.netplay-hosting: VerticalLayout {
                     spacing: 6px;
-                    Text { horizontal-alignment: Locale.start; text: "Room name"; font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-room-name; placeholder-text: "Room name"; }
+                    Text { horizontal-alignment: Locale.start; text: "Room name (required)"; font-size: Theme.font-small; color: Theme.text-secondary; }
+                    LineEdit { text <=> root.netplay-room-name; placeholder-text: "Enter a room name"; }
                     Text { horizontal-alignment: Locale.start; text: "Player name"; font-size: Theme.font-small; color: Theme.text-secondary; }
                     LineEdit { text <=> root.netplay-player-name; placeholder-text: "Your name"; }
                     Stepper {
@@ -1046,25 +1044,20 @@ export component GameWindow inherits Window {
                         step(d) => { root.netplay-max-players = max(2, min(4, root.netplay-max-players + d)); }
                     }
                     Text { horizontal-alignment: Locale.start; text: "Room password (optional)"; font-size: Theme.font-small; color: Theme.text-secondary; }
-                    LineEdit { text <=> root.netplay-room-password; placeholder-text: "Leave empty for public room"; }
-                    MenuDivider { }
-                    Text { horizontal-alignment: Locale.start; text: "RomM login (for RomM 5.5.2 session)"; font-size: Theme.font-caption; color: Theme.text-muted; overflow: elide; }
-                    LineEdit { text <=> root.netplay-login-user; placeholder-text: "RomM username"; }
-                    LineEdit { text <=> root.netplay-login-pass; input-type: password; placeholder-text: "RomM password (in memory only)"; }
+                    LineEdit { text <=> root.netplay-room-password; input-type: password; placeholder-text: "Leave empty for public room"; }
                     Row {
+                        padding-top: 6px;
                         spacing: 8px;
                         Button {
                             text: root.netplay-connecting ? "Starting…" : "Start Hosting";
                             primary: true;
-                            enabled: !root.netplay-connecting;
+                            enabled: !root.netplay-connecting && root.netplay-room-name != "";
                             clicked => {
                                 root.start-netplay-host(
                                     root.netplay-room-name,
                                     root.netplay-player-name,
                                     root.netplay-max-players,
                                     root.netplay-room-password,
-                                    root.netplay-login-user,
-                                    root.netplay-login-pass,
                                 );
                             }
                         }
