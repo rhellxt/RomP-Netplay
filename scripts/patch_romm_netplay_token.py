@@ -163,7 +163,1222 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
         log.exception("Failed to resolve user on netplay connect")"""
 
 
-def apply_patch(target: Path) -> int:
+
+DEFAULT_NETPLAY_API = Path("/backend/endpoints/netplay.py")
+DEFAULT_WEB_ROOT = Path("/var/www/html")
+ROOMS_API_MARKER = "async def get_all_open_rooms("
+INDEX_SCRIPT_TAG = '<script src="/netplay_lobby.js?v=1" defer></script>'
+
+ROOMS_ENDPOINT_SNIPPET = """
+
+@protected_route(
+    router.get,
+    "/rooms",
+    [Scope.ROMS_READ],
+)
+async def get_all_open_rooms(request: Request) -> dict:
+    # List all open Netplay rooms across all games for the global Netplay Lobby.
+    if not can_access(get_permissions(request), PermEntity.EMULATION, PermAction.READ):
+        return {"rooms": []}
+
+    netplay_rooms = await netplay_handler.get_all()
+    out = []
+    for session_id, room in netplay_rooms.items():
+        if len(room["players"]) >= room["max_players"]:
+            continue
+        try:
+            gid = int(room["game_id"])
+        except (TypeError, ValueError):
+            continue
+        rom = db_rom_handler.get_rom(gid)
+        rom_name = (
+            getattr(rom, "name", None)
+            or getattr(rom, "fs_name_no_ext", None)
+            or f"Game #{gid}"
+        )
+        platform_name = (
+            getattr(rom, "platform_display_name", None)
+            or getattr(rom, "platform_name", None)
+            or ""
+        )
+        out.append(
+            {
+                "session_id": str(session_id),
+                "game_id": gid,
+                "rom_name": str(rom_name),
+                "platform_name": str(platform_name),
+                "room_name": str(room.get("room_name") or "Netplay"),
+                "host_name": _get_owner_player_name(room),
+                "current": len(room["players"]),
+                "max": int(room.get("max_players") or DEFAULT_MAX_PLAYERS),
+                "has_password": bool(room.get("password")),
+            }
+        )
+    return {"rooms": out}
+"""
+
+NETPLAY_LOBBY_JS = r"""(() => {
+  if (window.__c015NetplayLobbyInit) return;
+  window.__c015NetplayLobbyInit = true;
+
+  const ROOMS_API = '/api/netplay/rooms';
+  const NAV_BTN_CLS = 'c015-netplay-nav-btn';
+  const MODAL_ID = 'c015-netplay-lobby-modal';
+  const PLAYER_ID = 'c015-netplay-player-overlay';
+
+  let cachedRooms = [];
+  let cachedUser = null;
+  let activeSession = null;
+
+  function isLoginPage() {
+    return /^\/(login|register|reset-password|forgot-password)(\/|$)/.test(location.pathname);
+  }
+
+  function uuidv4() {
+    if (crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
+  }
+
+  async function getRommUser() {
+    if (cachedUser) return cachedUser;
+    try {
+      const r = await fetch('/api/users/me', { credentials: 'include', cache: 'no-store' });
+      if (r.ok) {
+        const u = await r.json();
+        if (u && u.username) {
+          cachedUser = u.username;
+          return cachedUser;
+        }
+      }
+    } catch (e) {}
+    return 'Player';
+  }
+
+  async function fetchIceServers() {
+    const fallback = [
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }
+    ];
+    try {
+      const r = await fetch('/api/config', { credentials: 'include', cache: 'no-store' });
+      if (r.ok) {
+        const cfg = await r.json();
+        if (Array.isArray(cfg.EJS_NETPLAY_ICE_SERVERS) && cfg.EJS_NETPLAY_ICE_SERVERS.length) {
+          return cfg.EJS_NETPLAY_ICE_SERVERS;
+        }
+      }
+    } catch (e) {}
+    return fallback;
+  }
+
+  function ensureStyles() {
+    if (document.getElementById('c015-netplay-lobby-css')) return;
+    const st = document.createElement('style');
+    st.id = 'c015-netplay-lobby-css';
+    st.textContent = `
+      .${NAV_BTN_CLS} {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 6px 12px; border-radius: 999px; border: 1px solid transparent;
+        background: transparent; color: rgba(244,246,255,.88); cursor: pointer;
+        font: 500 13px/1 Inter, system-ui, sans-serif; transition: all .18s ease;
+      }
+      .${NAV_BTN_CLS}:hover { background: rgba(0,255,255,.12); color: #e6ffff; border-color: rgba(0,255,255,.35); }
+      .${NAV_BTN_CLS} svg { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+      /* Mobile bottom bar: icon-only clean layout so all 7 icons fit comfortably */
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .${NAV_BTN_CLS} {
+        justify-content: center !important; padding: 0 !important;
+      }
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .${NAV_BTN_CLS} span { display: none !important; }
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .${NAV_BTN_CLS} svg { width: 22px !important; height: 22px !important; }
+      html body .romm-stats-nav-group.c015-mobile-bottom-group a,
+      html body .romm-stats-nav-group.c015-mobile-bottom-group button,
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .v-btn__content {
+        font-size: 0 !important;
+        line-height: 0 !important;
+        letter-spacing: 0 !important;
+        gap: 0 !important;
+        flex-direction: row !important;
+        justify-content: center !important;
+        align-items: center !important;
+      }
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .c015-np-hidden-lbl {
+        display: none !important;
+      }
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .v-icon,
+      html body .romm-stats-nav-group.c015-mobile-bottom-group .mdi,
+      html body .romm-stats-nav-group.c015-mobile-bottom-group svg {
+        font-size: 22px !important; width: 22px !important; height: 22px !important;
+        line-height: 22px !important; margin: 0 !important;
+      }
+      #${MODAL_ID}, #${PLAYER_ID} {
+        position: fixed; inset: 0; z-index: 99990; display: none;
+        align-items: center; justify-content: center;
+        background: rgba(6, 7, 14, 0.78); backdrop-filter: blur(12px);
+        font-family: Inter, system-ui, -apple-system, sans-serif; color: #eef2ff;
+      }
+      #${MODAL_ID}.open, #${PLAYER_ID}.open { display: flex; }
+      #${MODAL_ID} .np-card {
+        width: min(94vw, 620px); max-height: 84vh; display: flex; flex-direction: column;
+        background: #131622; border: 1px solid rgba(0, 255, 255, 0.25);
+        border-radius: 16px; box-shadow: 0 24px 64px rgba(0,0,0,.6); overflow: hidden;
+      }
+      #${MODAL_ID} .np-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 16px 20px; border-bottom: 1px solid rgba(255,255,255,.08);
+      }
+      #${MODAL_ID} .np-head h3 { margin: 0; font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+      #${MODAL_ID} .np-body { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+      #${MODAL_ID} .np-room {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.04);
+        border: 1px solid rgba(255,255,255,.08);
+      }
+      #${MODAL_ID} .np-room-title { font-weight: 700; font-size: 14px; color: #fff; }
+      #${MODAL_ID} .np-room-sub { font-size: 12px; color: #9aa4bf; margin-top: 3px; }
+      #${MODAL_ID} .np-actions { display: flex; gap: 8px; flex-shrink: 0; }
+      .c015-np-btn {
+        padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,.16);
+        background: rgba(255,255,255,.07); color: #eef2ff; cursor: pointer;
+        font-size: 13px; font-weight: 600; transition: all .15s ease;
+      }
+      .c015-np-btn:hover { background: rgba(255,255,255,.14); }
+      .c015-np-btn.primary {
+        background: linear-gradient(135deg, #00d4ff, #6c5ce7); border-color: transparent; color: #fff;
+      }
+      .c015-np-btn.primary:hover { filter: brightness(1.1); }
+      .c015-np-btn.danger { background: rgba(239, 68, 68, 0.22); border-color: rgba(239,68,68,.5); color: #fecaca; }
+      #${MODAL_ID} .np-empty { text-align: center; padding: 32px 12px; color: #94a3b8; font-size: 14px; }
+      #${MODAL_ID} .np-pw-box {
+        display: none; flex-direction: column; gap: 10px; padding: 14px 20px;
+        border-top: 1px solid rgba(255,255,255,.1); background: rgba(0,0,0,.32);
+      }
+      #${MODAL_ID} .np-pw-box.open { display: flex; }
+      #${MODAL_ID} .np-pw-row { display: flex; gap: 8px; align-items: center; }
+      #${MODAL_ID} .np-pw-row input {
+        flex: 1; padding: 8px 11px; border-radius: 8px; border: 1px solid rgba(0,255,255,.35);
+        background: #0b0d15; color: #fff; font-size: 13px;
+      }
+      /* Instant WebRTC Guest Player */
+      #${PLAYER_ID} { flex-direction: column; background: #000; z-index: 100000; }
+      #${PLAYER_ID} .npp-bar {
+        width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 10px 16px; background: #0f121c; border-bottom: 1px solid rgba(255,255,255,.1);
+        flex-wrap: wrap;
+      }
+      #${PLAYER_ID} .npp-title { font-weight: 700; font-size: 14px; }
+      #${PLAYER_ID} .npp-status { font-size: 12px; color: #9aa4bf; margin-left: 8px; }
+      #${PLAYER_ID} .npp-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      #${PLAYER_ID} .npp-stage {
+        position: relative; flex: 1; width: 100%; display: flex; align-items: center;
+        justify-content: center; background: #000; overflow: hidden;
+      }
+      #${PLAYER_ID} video {
+        width: 100%; height: 100%; object-fit: contain; background: #000;
+      }
+      #${PLAYER_ID} .npp-wait {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 8px;
+        background: rgba(10,12,20,.92); color: #e2e8f0; text-align: center; padding: 20px;
+      }
+      #${PLAYER_ID} .npp-hud-stack {
+        position: absolute; left: 14px; top: 14px; max-width: min(360px, 72vw);
+        display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+        pointer-events: none; z-index: 6;
+      }
+      #${PLAYER_ID} .npp-stats {
+        display: none;
+        padding: 8px 12px; border-radius: 10px;
+        background: rgba(8, 10, 18, 0.82); border: 1px solid rgba(0, 255, 255, 0.28);
+        color: #e2e8f0; font: 600 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+        backdrop-filter: blur(6px);
+      }
+      #${PLAYER_ID} .npp-stats.open { display: block; }
+      #${PLAYER_ID} .npp-toasts {
+        width: 100%; display: flex; flex-direction: column; gap: 6px;
+      }
+      #${PLAYER_ID} .npp-toast {
+        padding: 7px 11px; border-radius: 9px;
+        background: rgba(12, 15, 24, 0.84); border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #f1f5f9; font-size: 13px; line-height: 1.35;
+        box-shadow: 0 6px 20px rgba(0,0,0,.45);
+        transition: opacity .35s ease, transform .35s ease;
+      }
+      #${PLAYER_ID} .npp-toast.fade { opacity: 0; transform: translateY(4px); }
+      #${PLAYER_ID} .npp-chat {
+        position: absolute; right: 14px; bottom: 14px; width: 300px; max-height: 280px;
+        display: none; flex-direction: column; background: rgba(15,18,28,.92);
+        border: 1px solid rgba(255,255,255,.15); border-radius: 12px; overflow: hidden;
+      }
+      #${PLAYER_ID} .npp-chat.open { display: flex; }
+      #${PLAYER_ID} .npp-chat-log {
+        flex: 1; padding: 10px; overflow-y: auto; font-size: 12px; display: flex; flex-direction: column; gap: 4px;
+      }
+      #${PLAYER_ID} .npp-chat-form {
+        display: flex; gap: 6px; padding: 8px; border-top: 1px solid rgba(255,255,255,.1);
+      }
+      #${PLAYER_ID} .npp-chat-form input {
+        flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15);
+        background: #0a0c14; color: #fff; font-size: 12px;
+      }
+      #${PLAYER_ID} .npp-ctrl-modal {
+        position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+        background: rgba(6, 8, 16, 0.82); backdrop-filter: blur(8px); z-index: 20;
+      }
+      #${PLAYER_ID} .npp-ctrl-modal.open { display: flex; }
+      #${PLAYER_ID} .npp-ctrl-card {
+        width: min(94vw, 560px); max-height: 82vh; display: flex; flex-direction: column;
+        background: #131622; border: 1px solid rgba(0, 255, 255, 0.28);
+        border-radius: 14px; overflow: hidden; box-shadow: 0 20px 56px rgba(0,0,0,.65);
+      }
+      #${PLAYER_ID} .npp-ctrl-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 14px 18px; border-bottom: 1px solid rgba(255,255,255,.08);
+      }
+      #${PLAYER_ID} .npp-ctrl-body {
+        padding: 12px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+      }
+      #${PLAYER_ID} .npp-ctrl-row {
+        display: grid; grid-template-columns: 110px 1fr 1fr; gap: 8px; align-items: center;
+        padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.03);
+      }
+      #${PLAYER_ID} .npp-bind-btn {
+        padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16);
+        background: #0b0e18; color: #e2e8f0; cursor: pointer; font-size: 12px; font-weight: 600;
+        text-align: center;
+      }
+      #${PLAYER_ID} .npp-bind-btn.listening {
+        border-color: #00e5ff; background: rgba(0, 229, 255, 0.16); color: #e0faff;
+      }
+      /* Mobile virtual touch gamepad */
+      #${PLAYER_ID} .npp-touch {
+        position: absolute; inset: 0; display: none; pointer-events: none; z-index: 8;
+        user-select: none; -webkit-user-select: none; touch-action: none;
+      }
+      #${PLAYER_ID} .npp-touch.open { display: block; }
+      #${PLAYER_ID} .npp-tbtn {
+        pointer-events: auto; touch-action: none;
+        display: flex; align-items: center; justify-content: center;
+        background: rgba(15, 20, 34, 0.56); border: 1.5px solid rgba(255, 255, 255, 0.28);
+        color: #f1f5f9; font-weight: 700; font-size: 13px; border-radius: 50%;
+        backdrop-filter: blur(4px); -webkit-tap-highlight-color: transparent;
+      }
+      #${PLAYER_ID} .npp-tbtn.active {
+        background: rgba(0, 229, 255, 0.45); border-color: #67e8f9; transform: scale(0.94);
+      }
+      #${PLAYER_ID} .npp-dpad {
+        position: absolute; left: 16px; bottom: 26px; width: 144px; height: 144px;
+      }
+      #${PLAYER_ID} .npp-dpad .npp-tbtn { position: absolute; width: 48px; height: 48px; border-radius: 12px; }
+      #${PLAYER_ID} .npp-abxy {
+        position: absolute; right: 16px; bottom: 26px; width: 144px; height: 144px;
+      }
+      #${PLAYER_ID} .npp-abxy .npp-tbtn { position: absolute; width: 48px; height: 48px; }
+      #${PLAYER_ID} .npp-shoulders {
+        position: absolute; left: 16px; right: 16px; top: 14px;
+        display: flex; justify-content: space-between; pointer-events: none;
+      }
+      #${PLAYER_ID} .npp-shoulders .npp-tbtn { width: 68px; height: 34px; border-radius: 10px; font-size: 12px; }
+      #${PLAYER_ID} .npp-mid {
+        position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+        display: flex; gap: 14px; pointer-events: none;
+      }
+      #${PLAYER_ID} .npp-mid .npp-tbtn { width: 64px; height: 28px; border-radius: 999px; font-size: 11px; }
+      @media (max-width: 640px) {
+        #${PLAYER_ID} .npp-bar { padding: 8px 10px; gap: 6px; }
+        #${PLAYER_ID} .npp-title { font-size: 13px; }
+        #${PLAYER_ID} .c015-np-btn { padding: 6px 10px; font-size: 12px; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  const NETPLAY_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6.5 11.5h11a3.2 3.2 0 0 1 3.1 2.4l.9 3.6a2.3 2.3 0 0 1-2.2 2.9c-.8 0-1.5-.4-2-1l-1.4-1.7a1.5 1.5 0 0 0-1.2-.6H9.3a1.5 1.5 0 0 0-1.2.6l-1.4 1.7c-.5.6-1.2 1-2 1a2.3 2.3 0 0 1-2.2-2.9l.9-3.6a3.2 3.2 0 0 1 3.1-2.4z"/>
+    <path d="M7.5 14v3M6 15.5h3"/>
+    <circle cx="15.5" cy="14.7" r="0.6" fill="currentColor"/>
+    <circle cx="17.2" cy="16.3" r="0.6" fill="currentColor"/>
+    <path d="M9.6 8.3a3.6 3.6 0 0 1 4.8 0" stroke="#84cc16"/>
+    <path d="M7.4 6.1a6.6 6.6 0 0 1 9.2 0" stroke="#84cc16"/>
+    <path d="M5.2 3.9a9.6 9.6 0 0 1 13.6 0" stroke="#84cc16"/>
+  </svg>`;
+
+  function ensureModal() {
+    let modal = document.getElementById(MODAL_ID);
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = MODAL_ID;
+    modal.innerHTML = `
+      <div class="np-card">
+        <div class="np-head">
+          <h3><span style="display:inline-flex;width:22px;height:22px;">${NETPLAY_ICON_SVG}</span> Salas Netplay Abertas</h3>
+          <div style="display:flex;gap:8px;">
+            <button class="c015-np-btn" id="c015-np-refresh">Atualizar</button>
+            <button class="c015-np-btn" id="c015-np-close">Fechar</button>
+          </div>
+        </div>
+        <div class="np-body" id="c015-np-list">
+          <div class="np-empty">Carregando salas abertas…</div>
+        </div>
+        <form class="np-pw-box" id="c015-np-pw-box">
+          <div style="font-size:13px;color:#e2e8f0;font-weight:600;" id="c015-np-pw-label">🔒 Digite a senha da sala</div>
+          <div class="np-pw-row">
+            <input type="password" id="c015-np-pass" placeholder="Senha da sala" autocomplete="off">
+            <button type="button" class="c015-np-btn" id="c015-np-pw-cancel">Cancelar</button>
+            <button type="submit" class="c015-np-btn primary">Entrar</button>
+          </div>
+        </form>
+      </div>
+    `;
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        modal.querySelector('#c015-np-pw-box').classList.remove('open');
+        modal.classList.remove('open');
+      }
+    });
+    modal.querySelector('#c015-np-close').onclick = () => {
+      modal.querySelector('#c015-np-pw-box').classList.remove('open');
+      modal.classList.remove('open');
+    };
+    modal.querySelector('#c015-np-refresh').onclick = () => refreshRooms(true);
+    modal.querySelector('#c015-np-pw-cancel').onclick = () => {
+      modal.querySelector('#c015-np-pw-box').classList.remove('open');
+      modal.__pendingRoom = null;
+    };
+    modal.querySelector('#c015-np-pw-box').onsubmit = (e) => {
+      e.preventDefault();
+      const room = modal.__pendingRoom;
+      if (!room) return;
+      const passEl = modal.querySelector('#c015-np-pass');
+      const password = passEl ? passEl.value : '';
+      if (!password) { passEl?.focus(); return; }
+      modal.querySelector('#c015-np-pw-box').classList.remove('open');
+      modal.classList.remove('open');
+      modal.__pendingRoom = null;
+      if (passEl) passEl.value = '';
+      startWebRtcGuest(room, password);
+    };
+    document.body.appendChild(modal);
+    return modal;
+  }
+
+  function renderRooms() {
+    const list = document.getElementById('c015-np-list');
+    if (!list) return;
+    if (!cachedRooms.length) {
+      list.innerHTML = `<div class="np-empty">Nenhuma sala Netplay aberta no momento.<br><span style="font-size:12px;opacity:.75;">Abra uma sala pelo RomP Netplay ou EmulatorJS e clique em Atualizar.</span></div>`;
+      return;
+    }
+    list.innerHTML = cachedRooms.map((r, idx) => `
+      <div class="np-room">
+        <div style="min-width:0;">
+          <div class="np-room-title">${r.has_password ? '🔒 ' : ''}${esc(r.rom_name)} · ${esc(r.room_name)}</div>
+          <div class="np-room-sub">Host: ${esc(r.host_name)} · ${r.current}/${r.max} jogadores${r.platform_name ? ' · ' + esc(r.platform_name) : ''}</div>
+        </div>
+        <div class="np-actions">
+          <button class="c015-np-btn primary" data-np-join="${idx}">${r.has_password ? '🔒 Entrar' : 'Entrar'}</button>
+        </div>
+      </div>
+    `).join('');
+    list.querySelectorAll('[data-np-join]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const room = cachedRooms[Number(btn.getAttribute('data-np-join'))];
+        if (!room) return;
+        const modal = document.getElementById(MODAL_ID);
+        if (room.has_password) {
+          modal.__pendingRoom = room;
+          const pwBox = modal.querySelector('#c015-np-pw-box');
+          const pwLabel = modal.querySelector('#c015-np-pw-label');
+          const passEl = modal.querySelector('#c015-np-pass');
+          if (pwLabel) pwLabel.textContent = `🔒 Senha da sala "${room.room_name}"`;
+          if (passEl) passEl.value = '';
+          pwBox.classList.add('open');
+          setTimeout(() => passEl?.focus(), 30);
+          return;
+        }
+        modal.classList.remove('open');
+        startWebRtcGuest(room, '');
+      });
+    });
+  }
+
+  function updateNavBadge() {}
+
+  async function refreshRooms(renderNow) {
+    try {
+      const r = await fetch(ROOMS_API, { credentials: 'include', cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        cachedRooms = Array.isArray(d.rooms) ? d.rooms : [];
+        updateNavBadge();
+        if (renderNow || (document.getElementById(MODAL_ID)?.classList.contains('open'))) {
+          renderRooms();
+        }
+      }
+    } catch (e) {}
+  }
+
+  function stripMobileNavLabels(group) {
+    if (!group.classList.contains('c015-mobile-bottom-group')) return;
+    group.querySelectorAll('a, button').forEach((item) => {
+      const content = item.querySelector('.v-btn__content') || item;
+      Array.from(content.childNodes).forEach((node) => {
+        if (node.nodeType === 3 && node.textContent && node.textContent.trim()) {
+          node.textContent = '';
+        } else if (node.nodeType === 1) {
+          const el = node;
+          if (el.tagName === 'SVG' || el.tagName === 'svg' || el.tagName === 'I') return;
+          if (el.classList.contains('v-icon') || el.classList.contains('mdi')) return;
+          if (el.querySelector && el.querySelector('svg, .v-icon, .mdi, i')) return;
+          el.classList.add('c015-np-hidden-lbl');
+        }
+      });
+    });
+  }
+
+  function findNavContainers() {
+    const out = new Set();
+    document.querySelectorAll('.romm-stats-nav-group').forEach((el) => out.add(el));
+    if (!out.size) {
+      // Stock RomM 5.5.x desktop top pill bar & mobile bottom navigation bar
+      document.querySelectorAll('a[href="/platforms"], a[href="/collections"]').forEach((link) => {
+        const parent = link.parentElement;
+        if (parent && parent.querySelectorAll('a, button').length >= 3) {
+          out.add(parent);
+        }
+      });
+      document.querySelectorAll('.v-bottom-navigation__content').forEach((el) => out.add(el));
+    }
+    return Array.from(out);
+  }
+
+  function injectNavButton() {
+    if (isLoginPage()) return;
+    const groups = findNavContainers();
+    groups.forEach((group) => {
+      const isMobileBar = group.classList.contains('c015-mobile-bottom-group')
+        || group.classList.contains('v-bottom-navigation__content')
+        || !!group.closest('.v-bottom-navigation');
+      if (isMobileBar && !group.classList.contains('c015-mobile-bottom-group')) {
+        group.classList.add('c015-mobile-bottom-group');
+      }
+      if (!group.querySelector('.' + NAV_BTN_CLS)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = NAV_BTN_CLS;
+        btn.title = 'Salas Netplay Abertas (entrar direto por streaming)';
+        btn.setAttribute('aria-label', 'Netplay');
+        btn.innerHTML = NETPLAY_ICON_SVG + '<span>Netplay</span>';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          ensureModal().classList.add('open');
+          renderRooms();
+          refreshRooms(true);
+        });
+        group.appendChild(btn);
+      }
+      if (isMobileBar) stripMobileNavLabels(group);
+    });
+  }
+
+  // ===== Instant Zero-ROM-Download WebRTC Guest Player (Socket.IO v5 + WebRTC + Gamepad/Keyboard) =====
+  async function startWebRtcGuest(room, password) {
+    stopWebRtcGuest();
+    ensureStyles();
+
+    let overlay = document.getElementById(PLAYER_ID);
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = PLAYER_ID;
+      overlay.innerHTML = `
+        <div class="npp-bar">
+          <div>
+            <span class="npp-title" id="npp-title"></span>
+            <span class="npp-status" id="npp-status">Conectando…</span>
+          </div>
+          <div class="npp-controls">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;">
+              🔊 <input type="range" id="npp-vol" min="0" max="100" value="100" style="width:90px;">
+            </label>
+            <button class="c015-np-btn" id="npp-touch-btn">📱 Touch</button>
+            <button class="c015-np-btn" id="npp-ctrl-btn">🎮 Controles</button>
+            <button class="c015-np-btn" id="npp-stats-btn">Stats</button>
+            <button class="c015-np-btn" id="npp-chat-btn">Chat</button>
+            <button class="c015-np-btn" id="npp-fs-btn">Tela cheia</button>
+            <button class="c015-np-btn danger" id="npp-leave-btn">Sair da sala</button>
+          </div>
+        </div>
+        <div class="npp-stage" id="npp-stage">
+          <video id="npp-video" autoplay playsinline></video>
+          <div class="npp-hud-stack">
+            <div class="npp-stats" id="npp-stats"></div>
+            <div class="npp-toasts" id="npp-toasts"></div>
+          </div>
+          <div class="npp-touch" id="npp-touch">
+            <div class="npp-shoulders">
+              <div class="npp-tbtn" data-tidx="10">L</div>
+              <div class="npp-tbtn" data-tidx="11">R</div>
+            </div>
+            <div class="npp-dpad">
+              <div class="npp-tbtn" data-tidx="4" style="left:48px;top:0;">▲</div>
+              <div class="npp-tbtn" data-tidx="5" style="left:48px;bottom:0;">▼</div>
+              <div class="npp-tbtn" data-tidx="6" style="left:0;top:48px;">◀</div>
+              <div class="npp-tbtn" data-tidx="7" style="right:0;top:48px;">▶</div>
+            </div>
+            <div class="npp-abxy">
+              <div class="npp-tbtn" data-tidx="9" style="left:48px;top:0;">X</div>
+              <div class="npp-tbtn" data-tidx="0" style="left:48px;bottom:0;">B</div>
+              <div class="npp-tbtn" data-tidx="1" style="left:0;top:48px;">Y</div>
+              <div class="npp-tbtn" data-tidx="8" style="right:0;top:48px;">A</div>
+            </div>
+            <div class="npp-mid">
+              <div class="npp-tbtn" data-tidx="2">SELECT</div>
+              <div class="npp-tbtn" data-tidx="3">START</div>
+            </div>
+          </div>
+          <div class="npp-ctrl-modal" id="npp-ctrl-modal">
+            <div class="npp-ctrl-card">
+              <div class="npp-ctrl-head">
+                <strong style="font-size:15px;">🎮 Configurar Controles (Teclado e Gamepad)</strong>
+                <div style="display:flex;gap:8px;">
+                  <button class="c015-np-btn" id="npp-ctrl-reset" style="padding:5px 10px;font-size:12px;">Restaurar padrão</button>
+                  <button class="c015-np-btn primary" id="npp-ctrl-close" style="padding:5px 10px;font-size:12px;">Fechar</button>
+                </div>
+              </div>
+              <div class="npp-ctrl-body" id="npp-ctrl-body"></div>
+            </div>
+          </div>
+          <div class="npp-wait" id="npp-wait">
+            <div style="font-size:18px;font-weight:700;" id="npp-wait-title"></div>
+            <div style="font-size:13px;color:#94a3b8;" id="npp-wait-sub">Conectando à sala Netplay (sem baixar a ROM)…</div>
+          </div>
+          <div class="npp-chat" id="npp-chat">
+            <div class="npp-chat-log" id="npp-chat-log"></div>
+            <form class="npp-chat-form" id="npp-chat-form">
+              <input type="text" id="npp-chat-in" placeholder="Mensagem…" autocomplete="off">
+              <button type="submit" class="c015-np-btn primary" style="padding:5px 10px;font-size:12px;">Enviar</button>
+            </form>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+
+    const videoEl = overlay.querySelector('#npp-video');
+    const waitEl = overlay.querySelector('#npp-wait');
+    const waitTitle = overlay.querySelector('#npp-wait-title');
+    const waitSub = overlay.querySelector('#npp-wait-sub');
+    const titleEl = overlay.querySelector('#npp-title');
+    const statusEl = overlay.querySelector('#npp-status');
+    const volEl = overlay.querySelector('#npp-vol');
+    const touchBtn = overlay.querySelector('#npp-touch-btn');
+    const touchEl = overlay.querySelector('#npp-touch');
+    const ctrlBtn = overlay.querySelector('#npp-ctrl-btn');
+    const ctrlModal = overlay.querySelector('#npp-ctrl-modal');
+    const ctrlBody = overlay.querySelector('#npp-ctrl-body');
+    const ctrlResetBtn = overlay.querySelector('#npp-ctrl-reset');
+    const ctrlCloseBtn = overlay.querySelector('#npp-ctrl-close');
+    const statsBtn = overlay.querySelector('#npp-stats-btn');
+    const statsEl = overlay.querySelector('#npp-stats');
+    const toastsEl = overlay.querySelector('#npp-toasts');
+    const chatBox = overlay.querySelector('#npp-chat');
+    const chatLog = overlay.querySelector('#npp-chat-log');
+    const chatForm = overlay.querySelector('#npp-chat-form');
+    const chatIn = overlay.querySelector('#npp-chat-in');
+
+    titleEl.textContent = `${room.rom_name} — ${room.room_name}`;
+    waitTitle.textContent = `${room.rom_name} · ${room.room_name}`;
+    waitSub.textContent = 'Conectando à sala Netplay (streaming direto, sem baixar ROM)…';
+    statusEl.textContent = 'Conectando…';
+    waitEl.style.display = 'flex';
+    chatLog.innerHTML = '';
+    toastsEl.innerHTML = '';
+    statsEl.textContent = '';
+    statsEl.classList.remove('open');
+    statsBtn.textContent = 'Stats';
+    videoEl.srcObject = null;
+    videoEl.volume = Number(volEl.value) / 100;
+    overlay.classList.add('open');
+
+    const playerName = await getRommUser();
+    const iceServers = await fetchIceServers();
+    const userid = uuidv4();
+    let playerIndex = 1;
+    let hostSid = null;
+    let ackSeq = 1;
+    const pendingAcks = new Map();
+    let pc = null;
+    let inputDc = null;
+    let hostEncoder = '';
+    let remoteDescSet = false;
+    const pendingCands = [];
+    let closed = false;
+
+    const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${wsProto}//${location.host}/netplay/socket.io/?EIO=4&transport=websocket`;
+    const ws = new WebSocket(wsUrl);
+
+    function emitAck(event, payload) {
+      return new Promise((resolve, reject) => {
+        const id = ackSeq++;
+        const timer = setTimeout(() => {
+          pendingAcks.delete(id);
+          reject(new Error('Timeout esperando resposta do servidor'));
+        }, 12000);
+        pendingAcks.set(id, (args) => { clearTimeout(timer); resolve(args); });
+        ws.send('42' + id + JSON.stringify([event, payload]));
+      });
+    }
+
+    function emitEvent(event, payload) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send('42' + JSON.stringify(payload === undefined ? [event] : [event, payload]));
+      }
+    }
+
+    function showFloatingToast(who, msg) {
+      const toast = document.createElement('div');
+      toast.className = 'npp-toast';
+      toast.innerHTML = `<strong style="color:#67e8f9;">${esc(who)}:</strong> ${esc(msg)}`;
+      toastsEl.appendChild(toast);
+      while (toastsEl.children.length > 4) {
+        toastsEl.firstElementChild.remove();
+      }
+      setTimeout(() => toast.classList.add('fade'), 5500);
+      setTimeout(() => toast.remove(), 6000);
+    }
+
+    function appendChat(who, msg) {
+      const div = document.createElement('div');
+      div.innerHTML = `<strong>${esc(who)}:</strong> ${esc(msg)}`;
+      chatLog.appendChild(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+      showFloatingToast(who, msg);
+    }
+
+    function sendInput(index, value) {
+      if (inputDc && inputDc.readyState === 'open') {
+        try {
+          inputDc.send(JSON.stringify({ player: playerIndex, index, value }));
+        } catch (e) {}
+      }
+    }
+
+    // Customizable Keyboard & Gamepad mappings (persisted in localStorage)
+    const CTRL_BUTTONS = [
+      { idx: 4, label: 'D-Pad Cima' },
+      { idx: 5, label: 'D-Pad Baixo' },
+      { idx: 6, label: 'D-Pad Esquerda' },
+      { idx: 7, label: 'D-Pad Direita' },
+      { idx: 0, label: 'B (Sul)' },
+      { idx: 8, label: 'A (Leste)' },
+      { idx: 1, label: 'Y (Oeste)' },
+      { idx: 9, label: 'X (Norte)' },
+      { idx: 10, label: 'L1 / L' },
+      { idx: 11, label: 'R1 / R' },
+      { idx: 12, label: 'L2' },
+      { idx: 13, label: 'R2' },
+      { idx: 14, label: 'L3' },
+      { idx: 15, label: 'R3' },
+      { idx: 2, label: 'Select' },
+      { idx: 3, label: 'Start' }
+    ];
+    const DEFAULT_KEY_BINDS = {
+      0: 'KeyZ', 1: 'KeyA', 2: 'Backspace', 3: 'Enter',
+      4: 'ArrowUp', 5: 'ArrowDown', 6: 'ArrowLeft', 7: 'ArrowRight',
+      8: 'KeyX', 9: 'KeyS', 10: 'KeyQ', 11: 'KeyW',
+      12: 'KeyD', 13: 'KeyF', 14: '', 15: ''
+    };
+    const DEFAULT_GP_BINDS = {
+      0: 0, 8: 1, 1: 2, 9: 3,
+      10: 4, 11: 5, 12: 6, 13: 7,
+      2: 8, 3: 9, 14: 10, 15: 11,
+      4: 12, 5: 13, 6: 14, 7: 15
+    };
+    const KEY_STORAGE = 'c015_netplay_keymap_v1';
+    const GP_STORAGE = 'c015_netplay_gpmap_v1';
+
+    let keyBinds = { ...DEFAULT_KEY_BINDS };
+    let gpBinds = { ...DEFAULT_GP_BINDS };
+    try {
+      const sk = JSON.parse(localStorage.getItem(KEY_STORAGE) || 'null');
+      if (sk && typeof sk === 'object') keyBinds = { ...DEFAULT_KEY_BINDS, ...sk };
+      const sg = JSON.parse(localStorage.getItem(GP_STORAGE) || 'null');
+      if (sg && typeof sg === 'object') gpBinds = { ...DEFAULT_GP_BINDS, ...sg };
+    } catch (e) {}
+
+    let codeToEjs = {};
+    function rebuildKeyLookup() {
+      codeToEjs = {};
+      for (const [ejsIdx, code] of Object.entries(keyBinds)) {
+        if (code) codeToEjs[code] = Number(ejsIdx);
+      }
+    }
+    rebuildKeyLookup();
+
+    function saveMappings() {
+      try {
+        localStorage.setItem(KEY_STORAGE, JSON.stringify(keyBinds));
+        localStorage.setItem(GP_STORAGE, JSON.stringify(gpBinds));
+      } catch (e) {}
+      rebuildKeyLookup();
+    }
+
+    let listening = null; // { mode: 'key'|'gp', idx: number }
+    function formatKey(code) {
+      if (!code) return '—';
+      return code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, 'Seta ');
+    }
+    function formatGp(btn) {
+      return typeof btn === 'number' && btn >= 0 ? 'Botão ' + btn : '—';
+    }
+    function renderControlsModal() {
+      ctrlBody.innerHTML = `
+        <div class="npp-ctrl-row" style="background:transparent;font-size:11px;color:#94a3b8;font-weight:700;">
+          <span>BOTÃO</span><span style="text-align:center;">TECLADO</span><span style="text-align:center;">GAMEPAD</span>
+        </div>
+      ` + CTRL_BUTTONS.map((b) => {
+        const lk = listening && listening.mode === 'key' && listening.idx === b.idx;
+        const lg = listening && listening.mode === 'gp' && listening.idx === b.idx;
+        return `
+          <div class="npp-ctrl-row">
+            <span style="font-size:12px;font-weight:600;color:#e2e8f0;">${esc(b.label)}</span>
+            <button type="button" class="npp-bind-btn${lk ? ' listening' : ''}" data-bind-key="${b.idx}">
+              ${lk ? 'Pressione uma tecla…' : esc(formatKey(keyBinds[b.idx]))}
+            </button>
+            <button type="button" class="npp-bind-btn${lg ? ' listening' : ''}" data-bind-gp="${b.idx}">
+              ${lg ? 'Pressione no controle…' : esc(formatGp(gpBinds[b.idx]))}
+            </button>
+          </div>
+        `;
+      }).join('');
+      ctrlBody.querySelectorAll('[data-bind-key]').forEach((btn) => {
+        btn.onclick = () => {
+          listening = { mode: 'key', idx: Number(btn.getAttribute('data-bind-key')) };
+          renderControlsModal();
+        };
+      });
+      ctrlBody.querySelectorAll('[data-bind-gp]').forEach((btn) => {
+        btn.onclick = () => {
+          listening = { mode: 'gp', idx: Number(btn.getAttribute('data-bind-gp')) };
+          renderControlsModal();
+        };
+      });
+    }
+
+    ctrlBtn.onclick = () => {
+      listening = null;
+      renderControlsModal();
+      ctrlModal.classList.add('open');
+    };
+    ctrlCloseBtn.onclick = () => {
+      listening = null;
+      ctrlModal.classList.remove('open');
+    };
+    ctrlResetBtn.onclick = () => {
+      listening = null;
+      keyBinds = { ...DEFAULT_KEY_BINDS };
+      gpBinds = { ...DEFAULT_GP_BINDS };
+      saveMappings();
+      renderControlsModal();
+    };
+    ctrlModal.classList.remove('open');
+
+    const pressedKeys = new Set();
+    const onKeyDown = (e) => {
+      if (listening && listening.mode === 'key') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.code !== 'Escape') {
+          for (const k of Object.keys(keyBinds)) {
+            if (keyBinds[k] === e.code) keyBinds[k] = '';
+          }
+          keyBinds[listening.idx] = e.code;
+          saveMappings();
+        }
+        listening = null;
+        renderControlsModal();
+        return;
+      }
+      if (ctrlModal.classList.contains('open') || document.activeElement === chatIn) return;
+      const idx = codeToEjs[e.code];
+      if (idx !== undefined) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!pressedKeys.has(e.code)) {
+          pressedKeys.add(e.code);
+          sendInput(idx, 1);
+        }
+      }
+    };
+    const onKeyUp = (e) => {
+      const idx = codeToEjs[e.code];
+      if (idx !== undefined && pressedKeys.has(e.code)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pressedKeys.delete(e.code);
+        sendInput(idx, 0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+
+    // Isolate Gamepad API while streaming so RomM's background UI never reacts to controller input.
+    const origGetGamepads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : null;
+    if (origGetGamepads) {
+      try {
+        Object.defineProperty(navigator, 'getGamepads', {
+          configurable: true,
+          writable: true,
+          value: () => []
+        });
+      } catch (e) {}
+    }
+
+    // Gamepad polling (customizable mapping -> EmulatorJS indices 0..23)
+    const prevGp = {};
+    const gpTimer = setInterval(() => {
+      const pads = origGetGamepads ? origGetGamepads() : [];
+      const pad = Array.from(pads).find((p) => p && p.connected);
+      if (!pad) return;
+      if (listening && listening.mode === 'gp') {
+        for (let i = 0; i < pad.buttons.length; i++) {
+          if (pad.buttons[i] && pad.buttons[i].pressed) {
+            for (const k of Object.keys(gpBinds)) {
+              if (gpBinds[k] === i) gpBinds[k] = -1;
+            }
+            gpBinds[listening.idx] = i;
+            saveMappings();
+            listening = null;
+            renderControlsModal();
+            break;
+          }
+        }
+        return;
+      }
+      if (ctrlModal.classList.contains('open')) return;
+      for (const b of CTRL_BUTTONS) {
+        const gpIdx = gpBinds[b.idx];
+        const val = (typeof gpIdx === 'number' && gpIdx >= 0 && pad.buttons[gpIdx] && pad.buttons[gpIdx].pressed) ? 1 : 0;
+        if (prevGp[b.idx] !== val) {
+          prevGp[b.idx] = val;
+          sendInput(b.idx, val);
+        }
+      }
+      const axes = [
+        [0, 16, 17], [1, 18, 19], [2, 20, 21], [3, 22, 23]
+      ];
+      for (const [ax, posIdx, negIdx] of axes) {
+        const raw = pad.axes[ax] || 0;
+        const dead = Math.abs(raw) < 0.15 ? 0 : raw;
+        const pos = dead > 0 ? Math.round(dead * 32767) : 0;
+        const neg = dead < 0 ? Math.round(-dead * 32767) : 0;
+        if (prevGp[posIdx] !== pos) { prevGp[posIdx] = pos; sendInput(posIdx, pos); }
+        if (prevGp[negIdx] !== neg) { prevGp[negIdx] = neg; sendInput(negIdx, neg); }
+      }
+    }, 16);
+
+    // Touch gamepad toggle & multi-touch pointer events
+    let showTouch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    touchEl.classList.toggle('open', showTouch);
+    touchBtn.onclick = () => {
+      showTouch = !showTouch;
+      touchEl.classList.toggle('open', showTouch);
+    };
+    touchEl.querySelectorAll('[data-tidx]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-tidx'));
+      el.onpointerdown = (e) => {
+        e.preventDefault();
+        el.setPointerCapture?.(e.pointerId);
+        el.classList.add('active');
+        sendInput(idx, 1);
+      };
+      const release = (e) => {
+        e.preventDefault();
+        if (el.classList.contains('active')) {
+          el.classList.remove('active');
+          sendInput(idx, 0);
+        }
+      };
+      el.onpointerup = release;
+      el.onpointercancel = release;
+      el.onlostpointercapture = release;
+    });
+
+    volEl.oninput = () => { videoEl.volume = Number(volEl.value) / 100; };
+    let showStats = false;
+    statsBtn.onclick = () => {
+      showStats = !showStats;
+      statsEl.classList.toggle('open', showStats);
+      statsBtn.textContent = showStats ? 'Ocultar Stats' : 'Stats';
+    };
+
+    let lastBytes = 0;
+    let lastStatsTs = 0;
+    const statsTimer = setInterval(async () => {
+      if (!showStats || !pc) return;
+      try {
+        const report = await pc.getStats();
+        let fps = 0, w = videoEl.videoWidth || 0, h = videoEl.videoHeight || 0;
+        let bytes = 0, lost = 0, vCodec = '', aCodec = '', rttMs = null;
+        let proto = '', candType = '';
+        const codecs = new Map();
+        const localCands = new Map();
+        const remoteCands = new Map();
+        report.forEach((s) => {
+          if (s.type === 'codec') codecs.set(s.id, s.mimeType || '');
+          else if (s.type === 'local-candidate') localCands.set(s.id, s);
+          else if (s.type === 'remote-candidate') remoteCands.set(s.id, s);
+        });
+        report.forEach((s) => {
+          if (s.type === 'inbound-rtp' && s.kind === 'video') {
+            fps = Math.round(s.framesPerSecond || 0);
+            if (s.frameWidth) w = s.frameWidth;
+            if (s.frameHeight) h = s.frameHeight;
+            bytes = s.bytesReceived || 0;
+            lost = s.packetsLost || 0;
+            vCodec = (codecs.get(s.codecId) || '').replace(/^video\//i, '');
+          } else if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+            aCodec = (codecs.get(s.codecId) || '').replace(/^audio\//i, '');
+          } else if (s.type === 'candidate-pair' && (s.state === 'succeeded' || s.nominated)) {
+            if (typeof s.currentRoundTripTime === 'number') {
+              rttMs = Math.round(s.currentRoundTripTime * 1000);
+            }
+            const lc = localCands.get(s.localCandidateId);
+            const rc = remoteCands.get(s.remoteCandidateId);
+            if (lc) {
+              proto = (lc.protocol || '').toUpperCase();
+              candType = lc.candidateType || '';
+              if (rc && rc.candidateType === 'relay') candType = 'relay (TURN)';
+            }
+          }
+        });
+        const now = performance.now();
+        let kbps = 0;
+        if (lastStatsTs > 0 && bytes >= lastBytes) {
+          const dt = (now - lastStatsTs) / 1000;
+          if (dt > 0) kbps = Math.round(((bytes - lastBytes) * 8) / dt / 1000);
+        }
+        lastBytes = bytes;
+        lastStatsTs = now;
+        const lines = [
+          `P${playerIndex + 1} · ${w}×${h} · ${fps} fps`,
+          `Ping: ${rttMs !== null ? rttMs + ' ms' : '—'} · Bitrate: ${kbps} kbps`,
+          `Codec: ${vCodec || 'H264'}${aCodec ? ' + ' + aCodec : ''} · Perda: ${lost} pkt`,
+          `WebRTC: ${pc.connectionState}${proto ? ' · ' + proto : ''}${candType ? ' (' + candType + ')' : ''}`
+        ];
+        if (hostEncoder) lines.push(`Host: ${hostEncoder}`);
+        statsEl.innerHTML = lines.map(esc).join('<br>');
+      } catch (e) {}
+    }, 1000);
+
+    overlay.querySelector('#npp-chat-btn').onclick = () => chatBox.classList.toggle('open');
+    overlay.querySelector('#npp-fs-btn').onclick = () => {
+      const stage = overlay.querySelector('#npp-stage');
+      if (document.fullscreenElement) document.exitFullscreen();
+      else stage.requestFullscreen?.();
+    };
+    overlay.querySelector('#npp-leave-btn').onclick = () => stopWebRtcGuest();
+    chatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const text = chatIn.value.trim();
+      if (!text) return;
+      chatIn.value = '';
+      emitEvent('data-message', {
+        'chat-message': { from: userid, to: 'all', player_name: playerName, message: text }
+      });
+      appendChat(playerName, text);
+    };
+
+    const mediaStream = new MediaStream();
+    videoEl.srcObject = mediaStream;
+
+    async function handleOffer(sender, offer) {
+      hostSid = sender;
+      if (pc) { try { pc.close(); } catch (e) {} }
+      remoteDescSet = false;
+      pc = new RTCPeerConnection({ iceServers });
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          emitEvent('webrtc-signal', { target: sender, candidate: ev.candidate.toJSON() });
+        }
+      };
+      pc.onconnectionstatechange = () => {
+        statusEl.textContent = `P${playerIndex + 1} · WebRTC: ${pc.connectionState}`;
+      };
+      pc.ontrack = (ev) => {
+        mediaStream.addTrack(ev.track);
+        videoEl.srcObject = mediaStream;
+        videoEl.play().catch(() => {});
+        waitEl.style.display = 'none';
+      };
+      pc.ondatachannel = (ev) => {
+        if (ev.channel.label !== 'inputs') return;
+        inputDc = ev.channel;
+        inputDc.onmessage = (m) => {
+          try {
+            const parsed = JSON.parse(m.data);
+            if (parsed && parsed.type === 'host-left') {
+              waitSub.textContent = 'O Host encerrou a sala.';
+              waitEl.style.display = 'flex';
+            } else if (parsed && parsed.type === 'host-info' && parsed.encoder) {
+              hostEncoder = String(parsed.encoder);
+            }
+          } catch (e) {}
+        };
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      remoteDescSet = true;
+      while (pendingCands.length) {
+        const c = pendingCands.shift();
+        try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
+      }
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      emitEvent('webrtc-signal', { target: sender, answer: { type: 'answer', sdp: answer.sdp } });
+    }
+
+    ws.onmessage = async (ev) => {
+      const msg = String(ev.data || '');
+      if (msg === '2') { ws.send('3'); return; }
+      if (msg.startsWith('0')) { ws.send('40'); return; }
+      if (msg.startsWith('40')) {
+        try {
+          const ack = await emitAck('join-room', {
+            extra: {
+              domain: location.host,
+              game_id: room.game_id,
+              room_name: room.room_name,
+              player_name: playerName,
+              userid,
+              sessionid: room.session_id
+            },
+            password: password || ''
+          });
+          if (ack && ack[0]) {
+            waitSub.textContent = 'Erro ao entrar: ' + ack[0];
+            statusEl.textContent = 'Rejeitado';
+            return;
+          }
+          const roster = (ack && ack[1]) || {};
+          const keys = Object.keys(roster);
+          const myIdx = keys.indexOf(userid);
+          if (myIdx >= 0) playerIndex = myIdx;
+          if (keys.length && roster[keys[0]]) hostSid = roster[keys[0]].socketId;
+          statusEl.textContent = `P${playerIndex + 1} · Aguardando vídeo do Host…`;
+          waitSub.textContent = `Conectado como P${playerIndex + 1} (${playerName}). Aguardando stream de vídeo…`;
+          setTimeout(() => {
+            if (!pc && !closed && hostSid) {
+              emitEvent('webrtc-signal', { target: hostSid, requestRenegotiate: true });
+            }
+          }, 2500);
+        } catch (err) {
+          waitSub.textContent = 'Falha ao entrar na sala: ' + err.message;
+        }
+        return;
+      }
+      if (msg.startsWith('43')) {
+        const m = msg.match(/^43(\d+)([\s\S]*)$/);
+        if (m) {
+          const cb = pendingAcks.get(Number(m[1]));
+          if (cb) {
+            pendingAcks.delete(Number(m[1]));
+            try { cb(JSON.parse(m[2])); } catch (e) { cb([]); }
+          }
+        }
+        return;
+      }
+      if (msg.startsWith('42')) {
+        let arr;
+        try { arr = JSON.parse(msg.slice(2)); } catch (e) { return; }
+        const [evName, data] = arr;
+        if (evName === 'users-updated' && data && typeof data === 'object') {
+          const keys = Object.keys(data);
+          const idx = keys.indexOf(userid);
+          if (idx >= 0) playerIndex = idx;
+          if (!hostSid && keys.length && data[keys[0]]) hostSid = data[keys[0]].socketId;
+        } else if (evName === 'webrtc-signal' && data) {
+          if (data.offer) {
+            handleOffer(data.sender, data.offer).catch((e) => {
+              waitSub.textContent = 'Erro WebRTC: ' + e.message;
+            });
+          } else if (data.candidate) {
+            if (remoteDescSet && pc) {
+              pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
+            } else {
+              pendingCands.push(data.candidate);
+            }
+          }
+        } else if (evName === 'data-message' && data && data['chat-message']) {
+          const c = data['chat-message'];
+          if (c.message) appendChat(c.player_name || 'Player', c.message);
+        }
+      }
+    };
+
+    ws.onerror = () => { waitSub.textContent = 'Erro na conexão WebSocket com o servidor.'; };
+    ws.onclose = () => {
+      if (!closed) {
+        statusEl.textContent = 'Desconectado';
+        waitSub.textContent = 'Conexão encerrada.';
+        waitEl.style.display = 'flex';
+      }
+    };
+
+    activeSession = {
+      close() {
+        closed = true;
+        clearInterval(gpTimer);
+        clearInterval(statsTimer);
+        if (origGetGamepads) {
+          try {
+            Object.defineProperty(navigator, 'getGamepads', {
+              configurable: true,
+              writable: true,
+              value: origGetGamepads
+            });
+          } catch (e) {}
+        }
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('keyup', onKeyUp, true);
+        try { emitEvent('leave-room'); } catch (e) {}
+        try { ws.close(); } catch (e) {}
+        try { if (pc) pc.close(); } catch (e) {}
+        videoEl.srcObject = null;
+        overlay.classList.remove('open');
+      }
+    };
+  }
+
+  function stopWebRtcGuest() {
+    if (activeSession) {
+      activeSession.close();
+      activeSession = null;
+    }
+  }
+
+  ensureStyles();
+  const obs = new MutationObserver(() => injectNavButton());
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  injectNavButton();
+  refreshRooms(false);
+  setInterval(() => {
+    if (document.visibilityState === 'visible') refreshRooms(false);
+  }, 15000);
+})();"""
+
+
+def apply_token_patch(target: Path) -> int:
     if not target.is_file():
         print(f"ERROR: Target file not found: {target}", file=sys.stderr)
         return 1
@@ -206,39 +1421,148 @@ def apply_patch(target: Path) -> int:
         return 1
 
     print(f"SUCCESS: Patched {target} for RomM Client Token Netplay auth.")
-    print("Restart your RomM container/process to activate the change.")
     return 0
 
 
-def revert_patch(target: Path) -> int:
-    backup = target.with_suffix(target.suffix + ".bak")
-    if not backup.is_file():
-        print(f"ERROR: Backup file not found: {backup}", file=sys.stderr)
+def apply_rooms_api_patch(api_target: Path) -> int:
+    if not api_target.is_file():
+        print(f"WARNING: Netplay API file not found ({api_target}); skipping /api/netplay/rooms.")
+        return 0
+
+    original = api_target.read_text(encoding="utf-8")
+    if ROOMS_API_MARKER in original:
+        print(f"OK: {api_target} already has /api/netplay/rooms.")
+        return 0
+
+    backup = api_target.with_suffix(api_target.suffix + ".bak")
+    if not backup.exists():
+        shutil.copy2(api_target, backup)
+        print(f"Backup saved to {backup}")
+
+    patched = original.rstrip() + "\n" + ROOMS_ENDPOINT_SNIPPET
+    api_target.write_text(patched, encoding="utf-8")
+    try:
+        py_compile.compile(str(api_target), doraise=True)
+    except py_compile.PyCompileError as exc:
+        print(f"ERROR: Syntax check failed on {api_target}: {exc}", file=sys.stderr)
+        shutil.copy2(backup, api_target)
         return 1
-    shutil.copy2(backup, target)
-    backup.unlink()
-    print(f"SUCCESS: Reverted {target} from backup.")
+
+    print(f"SUCCESS: Added GET /api/netplay/rooms to {api_target}.")
+    return 0
+
+
+def apply_web_lobby_patch(web_root: Path) -> int:
+    index_html = web_root / "index.html"
+    if not index_html.is_file():
+        print(f"WARNING: Web root index.html not found ({index_html}); skipping Web Netplay Lobby.")
+        return 0
+
+    lobby_path = web_root / "netplay_lobby.js"
+    lobby_path.write_text(NETPLAY_LOBBY_JS, encoding="utf-8")
+
+    html = index_html.read_text(encoding="utf-8")
+    if "netplay_lobby.js" not in html:
+        backup = index_html.with_suffix(".html.netplay.bak")
+        if not backup.exists():
+            shutil.copy2(index_html, backup)
+            print(f"Backup saved to {backup}")
+        if "</body>" in html:
+            html = html.replace("</body>", f"  {INDEX_SCRIPT_TAG}\n</body>", 1)
+        else:
+            html = html.rstrip() + f"\n{INDEX_SCRIPT_TAG}\n"
+        index_html.write_text(html, encoding="utf-8")
+        print(f"SUCCESS: Injected Netplay Lobby button & WebRTC player into {index_html}.")
+    else:
+        print(f"OK: Updated {lobby_path} (script tag already present in {index_html}).")
+    return 0
+
+
+def apply_patch(target: Path, api_target: Path, web_root: Path, skip_web: bool) -> int:
+    rc = apply_token_patch(target)
+    if rc != 0:
+        return rc
+    if not skip_web:
+        rc = apply_rooms_api_patch(api_target)
+        if rc != 0:
+            return rc
+        rc = apply_web_lobby_patch(web_root)
+        if rc != 0:
+            return rc
+    print("Restart your RomM container/process to activate the changes.")
+    return 0
+
+
+def revert_patch(target: Path, api_target: Path, web_root: Path) -> int:
+    reverted_any = False
+    for fpath in (target, api_target):
+        backup = fpath.with_suffix(fpath.suffix + ".bak")
+        if backup.is_file():
+            shutil.copy2(backup, fpath)
+            backup.unlink()
+            print(f"SUCCESS: Reverted {fpath} from backup.")
+            reverted_any = True
+
+    lobby_path = web_root / "netplay_lobby.js"
+    if lobby_path.is_file():
+        lobby_path.unlink()
+        print(f"Removed {lobby_path}.")
+        reverted_any = True
+
+    index_html = web_root / "index.html"
+    index_bak = index_html.with_suffix(".html.netplay.bak")
+    if index_bak.is_file():
+        shutil.copy2(index_bak, index_html)
+        index_bak.unlink()
+        print(f"SUCCESS: Reverted {index_html} from backup.")
+        reverted_any = True
+
+    if not reverted_any:
+        print("Nothing to revert (no backups found).", file=sys.stderr)
+        return 1
     print("Restart your RomM container/process to restore original behavior.")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Patch RomM 5.5.x netplay.py to accept Client Tokens on /netplay/socket.io."
+        description=(
+            "Patch stock RomM 5.5.x for RomP Netplay: Client Token Socket.IO auth, "
+            "global /api/netplay/rooms endpoint, and browser Netplay Lobby + WebRTC Guest Player."
+        )
     )
     parser.add_argument(
         "--target",
         type=Path,
         default=DEFAULT_TARGET,
-        help=f"Path to netplay.py (default: {DEFAULT_TARGET})",
+        help=f"Path to sockets/netplay.py (default: {DEFAULT_TARGET})",
+    )
+    parser.add_argument(
+        "--api-target",
+        type=Path,
+        default=DEFAULT_NETPLAY_API,
+        help=f"Path to endpoints/netplay.py (default: {DEFAULT_NETPLAY_API})",
+    )
+    parser.add_argument(
+        "--web-root",
+        type=Path,
+        default=DEFAULT_WEB_ROOT,
+        help=f"Path to RomM web root (default: {DEFAULT_WEB_ROOT})",
+    )
+    parser.add_argument(
+        "--token-only",
+        action="store_true",
+        help="Only patch Client Token Socket.IO auth (skip web Netplay Lobby button & player)",
     )
     parser.add_argument(
         "--revert",
         action="store_true",
-        help="Restore netplay.py from its .bak backup",
+        help="Restore all patched files from their .bak backups",
     )
     args = parser.parse_args()
-    return revert_patch(args.target) if args.revert else apply_patch(args.target)
+    if args.revert:
+        return revert_patch(args.target, args.api_target, args.web_root)
+    return apply_patch(args.target, args.api_target, args.web_root, args.token_only)
 
 
 if __name__ == "__main__":

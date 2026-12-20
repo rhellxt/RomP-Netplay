@@ -535,13 +535,15 @@ fn attach_guest_callbacks(
                                 }
                             }
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
-                                if val.get("type").and_then(|v| v.as_str()) == Some("host-info") {
+                                if val.get("type").and_then(serde_json::Value::as_str)
+                                    == Some("host-info")
+                                {
                                     if let Some(encoder) =
-                                        val.get("encoder").and_then(|v| v.as_str())
+                                        val.get("encoder").and_then(serde_json::Value::as_str)
                                     {
                                         let hw = val
                                             .get("hw")
-                                            .and_then(|v| v.as_bool())
+                                            .and_then(serde_json::Value::as_bool)
                                             .unwrap_or(false);
                                         let _ = tx_msg.send(InternalMsg::HostInfo {
                                             encoder: encoder.to_owned(),
