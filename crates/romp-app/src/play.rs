@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tr::tr;
 
 pub type MissingKey = Box<dyn FnOnce(&GameWindow)>;
@@ -334,6 +334,8 @@ struct Game {
     ),
     netplay_remote_ports: RefCell<HashSet<u8>>,
     netplay_chat: Rc<VecModel<slint::SharedString>>,
+    netplay_chat_toasts: RefCell<Vec<(Instant, slint::SharedString)>>,
+    netplay_chat_toast_model: Rc<VecModel<slint::SharedString>>,
 }
 
 const MENU_RESUME: i32 = 0;
@@ -1488,10 +1490,19 @@ impl Game {
     }
 
     fn push_netplay_chat(&self, line: String) {
+        let shared: slint::SharedString = line.into();
         if self.netplay_chat.row_count() >= 40 {
             self.netplay_chat.remove(0);
         }
-        self.netplay_chat.push(line.into());
+        self.netplay_chat.push(shared.clone());
+        let mut toasts = self.netplay_chat_toasts.borrow_mut();
+        toasts.push((Instant::now(), shared));
+        if toasts.len() > 4 {
+            let extra = toasts.len() - 4;
+            toasts.drain(..extra);
+        }
+        self.netplay_chat_toast_model
+            .set_vec(toasts.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>());
     }
 
     fn stop_netplay_host(&self) {
@@ -1514,6 +1525,15 @@ impl Game {
     }
 
     fn poll_netplay(&self) {
+        {
+            let mut toasts = self.netplay_chat_toasts.borrow_mut();
+            let before = toasts.len();
+            toasts.retain(|(ts, _)| ts.elapsed() < Duration::from_secs(6));
+            if toasts.len() != before {
+                self.netplay_chat_toast_model
+                    .set_vec(toasts.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>());
+            }
+        }
         while let Ok(ready) = self.netplay_auth.1.try_recv() {
             let ui = self.primary();
             match ready {
@@ -1587,10 +1607,7 @@ impl Game {
                 }
                 romp_netplay::HostEvent::Chat(chat) => {
                     let line = format!("{}: {}", chat.player_name, chat.message);
-                    self.push_netplay_chat(line.clone());
-                    if !self.netplay_open.get() {
-                        flash(ui, line);
-                    }
+                    self.push_netplay_chat(line);
                 }
                 romp_netplay::HostEvent::Error(err) => {
                     self.stop_netplay_host();
@@ -1801,10 +1818,14 @@ pub fn launch(
             netplay_auth: std::sync::mpsc::channel(),
             netplay_remote_ports: RefCell::default(),
             netplay_chat: Rc::new(VecModel::default()),
+            netplay_chat_toasts: RefCell::default(),
+            netplay_chat_toast_model: Rc::new(VecModel::default()),
         }
     });
     game.primary()
         .set_netplay_chat(ModelRc::from(game.netplay_chat.clone()));
+    game.primary()
+        .set_netplay_chat_toasts(ModelRc::from(game.netplay_chat_toast_model.clone()));
     let _ = game
         .controls
         .borrow_mut()

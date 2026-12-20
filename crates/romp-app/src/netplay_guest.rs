@@ -45,6 +45,8 @@ struct GuestState {
     fps_window: Instant,
     fps_value: u32,
     chat: Rc<VecModel<SharedString>>,
+    chat_toasts: Vec<(Instant, SharedString)>,
+    chat_toast_model: Rc<VecModel<SharedString>>,
 }
 
 struct GuestAudioOutput {
@@ -138,7 +140,9 @@ pub fn open_guest_session(
     window.set_status_text("Connecting to room...".into());
 
     let chat = Rc::new(VecModel::<SharedString>::default());
+    let chat_toast_model = Rc::new(VecModel::<SharedString>::default());
     window.set_chat_messages(ModelRc::from(chat.clone()));
+    window.set_chat_toasts(ModelRc::from(chat_toast_model.clone()));
 
     let state = Rc::new(RefCell::new(GuestState {
         guest,
@@ -159,6 +163,8 @@ pub fn open_guest_session(
         fps_window: Instant::now(),
         fps_value: 0,
         chat,
+        chat_toasts: Vec::new(),
+        chat_toast_model,
     }));
 
     let on_close_cell = Rc::new(RefCell::new(Some(on_close)));
@@ -241,13 +247,14 @@ pub fn open_guest_session(
             if trimmed.is_empty() {
                 return;
             }
-            let guard = st.borrow();
+            let mut guard = st.borrow_mut();
             guard.guest.send_chat(trimmed.to_string());
-            let line = format!("{}: {trimmed}", guard.player_name);
+            let line: SharedString = format!("{}: {trimmed}", guard.player_name).into();
             if guard.chat.row_count() >= 40 {
                 guard.chat.remove(0);
             }
-            guard.chat.push(line.into());
+            guard.chat.push(line.clone());
+            guard.push_toast(line);
         });
     }
 
@@ -331,11 +338,13 @@ pub fn open_guest_session(
                         w.set_status_text(format!("WebRTC: {s}").into());
                     }
                     GuestEvent::Chat(chat) => {
-                        let line = format!("{}: {}", chat.player_name, chat.message);
+                        let line: SharedString =
+                            format!("{}: {}", chat.player_name, chat.message).into();
                         if guard.chat.row_count() >= 40 {
                             guard.chat.remove(0);
                         }
-                        guard.chat.push(line.into());
+                        guard.chat.push(line.clone());
+                        guard.push_toast(line);
                     }
                     GuestEvent::HostLeft => {
                         w.set_has_video(false);
@@ -350,6 +359,9 @@ pub fn open_guest_session(
                     }
                 }
             }
+
+            // 1b. Expire floating chat toasts after 6 seconds
+            guard.prune_toasts();
 
             // 2. Display latest decoded video frame + update rolling FPS / stats HUD
             if let Some(frame) = guard.guest.take_video_frame() {
@@ -456,5 +468,30 @@ impl GuestSession {
             guard.guest.stop();
         }
         let _ = self.window.hide();
+    }
+}
+
+const CHAT_TOAST_TTL: Duration = Duration::from_secs(6);
+
+impl GuestState {
+    fn push_toast(&mut self, line: SharedString) {
+        self.chat_toasts.push((Instant::now(), line));
+        if self.chat_toasts.len() > 4 {
+            let extra = self.chat_toasts.len() - 4;
+            self.chat_toasts.drain(..extra);
+        }
+        let items: Vec<SharedString> = self.chat_toasts.iter().map(|(_, s)| s.clone()).collect();
+        self.chat_toast_model.set_vec(items);
+    }
+
+    fn prune_toasts(&mut self) {
+        let before = self.chat_toasts.len();
+        self.chat_toasts
+            .retain(|(ts, _)| ts.elapsed() < CHAT_TOAST_TTL);
+        if self.chat_toasts.len() != before {
+            let items: Vec<SharedString> =
+                self.chat_toasts.iter().map(|(_, s)| s.clone()).collect();
+            self.chat_toast_model.set_vec(items);
+        }
     }
 }

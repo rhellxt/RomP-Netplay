@@ -607,6 +607,7 @@ export component GameWindow inherits Window {
     in-out property <string> netplay-room-password;
     in property <[string]> netplay-players;
     in property <[string]> netplay-chat;
+    in property <[string]> netplay-chat-toasts;
     in-out property <string> netplay-chat-input;
     callback open-netplay();
     callback close-netplay();
@@ -917,6 +918,31 @@ export component GameWindow inherits Window {
                 }
             }
             if !achievement-column.top && root.toast-title != "": AchievementToast { title: root.toast-title; detail: root.toast-detail; badge: root.toast-badge; has-badge: root.toast-has-badge; }
+        }
+
+        if root.netplay-hosting && !root.menu-open && !root.netplay-open && root.netplay-chat-toasts.length > 0: VerticalLayout {
+            x: 16px;
+            y: parent.height - self.preferred-height - 16px;
+            width: min(parent.width - 32px, 360px);
+            spacing: 6px;
+            alignment: end;
+            for line in root.netplay-chat-toasts: Rectangle {
+                height: np-toast-txt.preferred-height + 12px;
+                border-radius: 8px;
+                background: Theme.scrim-strong;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                np-toast-txt := Text {
+                    x: 10px;
+                    y: 6px;
+                    width: parent.width - 20px;
+                    horizontal-alignment: Locale.start;
+                    text: line;
+                    color: Theme.text-strong;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
         }
 
         if root.status != "" && root.failure == "": Rectangle {
