@@ -6198,7 +6198,6 @@ dependencies = [
  "anyhow",
  "arboard",
  "clap",
- "cubeb",
  "dirs",
  "dunce",
  "futures-util",

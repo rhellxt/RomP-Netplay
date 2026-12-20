@@ -2,19 +2,19 @@ use crate::gamepads::Gamepads;
 use crate::input::{self, KeyAction};
 use crate::mapping::{Mappings, Mods};
 use crate::NetplayGuestWindow;
-use cubeb::{
-    ChannelLayout, Context, SampleFormat, StereoFrame, StreamBuilder, StreamParamsBuilder,
-};
 use romp_netplay::{GuestAudioQueue, GuestConfig, GuestEvent, NetplayGuest};
 use romp_proto::msg::PadState;
+use sdl3_sys::audio::{
+    SDL_AudioFormat, SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream,
+    SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData, SDL_ResumeAudioStreamDevice,
+    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+};
+use sdl3_sys::init::{SDL_InitSubSystem, SDL_INIT_AUDIO};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use std::cell::RefCell;
-use std::ffi::CString;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 /// Active Netplay Guest session window, audio stream, and 60 Hz poll timer.
 pub struct GuestSession {
@@ -26,77 +26,74 @@ pub struct GuestSession {
 struct GuestState {
     guest: NetplayGuest,
     events: tokio::sync::mpsc::UnboundedReceiver<GuestEvent>,
-    _audio: Option<GuestAudioOutput>,
-    muted: Arc<AtomicBool>,
+    audio: Option<GuestAudioOutput>,
+    audio_queue: GuestAudioQueue,
+    audio_scratch: Vec<i16>,
+    muted: bool,
     key_pad: PadState,
     prev_menu_combo: bool,
     closed: bool,
 }
 
 struct GuestAudioOutput {
-    _stream: cubeb::Stream<StereoFrame<i16>>,
-    _ctx: Context,
+    stream: *mut SDL_AudioStream,
 }
 
 impl GuestAudioOutput {
-    fn open(queue: GuestAudioQueue, muted: Arc<AtomicBool>) -> anyhow::Result<Self> {
-        let context_name = CString::new("RomP Netplay Guest")?;
-        let ctx = Context::init(Some(context_name.as_c_str()), None)?;
-        let params = StreamParamsBuilder::new()
-            .format(SampleFormat::S16NE)
-            .rate(48_000)
-            .channels(2)
-            .layout(ChannelLayout::STEREO)
-            .take();
-        let min_latency = ctx.min_latency(&params).unwrap_or(1024);
+    fn open() -> anyhow::Result<Self> {
+        let spec = SDL_AudioSpec {
+            format: SDL_AudioFormat::S16,
+            channels: 2,
+            freq: 48_000,
+        };
+        // SAFETY: SDL_InitSubSystem(SDL_INIT_AUDIO) and SDL_OpenAudioDeviceStream are thread-safe
+        // SDL3 C APIs; passing a null callback opens the stream in push mode.
+        let stream = unsafe {
+            if !SDL_InitSubSystem(SDL_INIT_AUDIO) {
+                return Err(anyhow::anyhow!("SDL_InitSubSystem(SDL_INIT_AUDIO) failed"));
+            }
+            let s = SDL_OpenAudioDeviceStream(
+                SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                &spec,
+                None,
+                std::ptr::null_mut(),
+            );
+            if s.is_null() {
+                return Err(anyhow::anyhow!("SDL_OpenAudioDeviceStream failed"));
+            }
+            if !SDL_ResumeAudioStreamDevice(s) {
+                SDL_DestroyAudioStream(s);
+                return Err(anyhow::anyhow!("SDL_ResumeAudioStreamDevice failed"));
+            }
+            s
+        };
+        info!("Netplay guest SDL3 audio stream started (48 kHz stereo)");
+        Ok(Self { stream })
+    }
 
-        let mut builder = StreamBuilder::<StereoFrame<i16>>::new();
-        builder
-            .name(CString::new("RomP Netplay Guest")?)
-            .default_output(&params)
-            .latency(min_latency.max(1024))
-            .data_callback(
-                move |_input: &[StereoFrame<i16>], output: &mut [StereoFrame<i16>]| -> isize {
-                    const _: () = assert!(std::mem::size_of::<StereoFrame<i16>>() == 4);
-                    let frames = output.len() as isize;
-                    let samples = output.len() * 2;
-                    let interleaved: &mut [i16] = unsafe {
-                        std::slice::from_raw_parts_mut(output.as_mut_ptr() as *mut i16, samples)
-                    };
-                    if muted.load(Ordering::Relaxed) {
-                        if let Ok(mut q) = queue.lock() {
-                            let drop_n = samples.min(q.len());
-                            q.drain(..drop_n);
-                        }
-                        interleaved.fill(0);
-                        return frames;
-                    }
-                    let mut filled = 0;
-                    if let Ok(mut q) = queue.lock() {
-                        let available = samples.min(q.len());
-                        for dst in &mut interleaved[..available] {
-                            *dst = q.pop_front().unwrap_or(0);
-                        }
-                        filled = available;
-                    }
-                    interleaved[filled..].fill(0);
-                    frames
-                },
-            )
-            .state_callback(|state| {
-                debug!("netplay guest cubeb state: {:?}", state);
-            });
+    fn push_pcm(&mut self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        let Ok(bytes) = i32::try_from(std::mem::size_of_val(samples)) else {
+            return;
+        };
+        // SAFETY: `self.stream` is a live SDL_AudioStream and `samples` is valid for `bytes` bytes.
+        unsafe {
+            SDL_PutAudioStreamData(self.stream, samples.as_ptr().cast(), bytes);
+        }
+    }
+}
 
-        let stream = builder.init(&ctx)?;
-        stream.start()?;
-        info!(
-            latency = min_latency,
-            "Netplay guest audio stream started (48 kHz stereo)"
-        );
-        Ok(Self {
-            _stream: stream,
-            _ctx: ctx,
-        })
+impl Drop for GuestAudioOutput {
+    fn drop(&mut self) {
+        if !self.stream.is_null() {
+            // SAFETY: `self.stream` was created by SDL_OpenAudioDeviceStream and is destroyed once.
+            unsafe {
+                SDL_DestroyAudioStream(self.stream);
+            }
+            self.stream = std::ptr::null_mut();
+        }
     }
 }
 
@@ -113,8 +110,8 @@ pub fn open_guest_session(
     let room_name = config.room_name.clone();
     let (guest, events) = NetplayGuest::start(rt, config);
 
-    let muted = Arc::new(AtomicBool::new(false));
-    let audio = match GuestAudioOutput::open(guest.audio_queue(), muted.clone()) {
+    let audio_queue = guest.audio_queue();
+    let audio = match GuestAudioOutput::open() {
         Ok(out) => Some(out),
         Err(err) => {
             warn!(error = %err, "Failed to open audio output for Netplay guest; continuing muted");
@@ -130,8 +127,10 @@ pub fn open_guest_session(
     let state = Rc::new(RefCell::new(GuestState {
         guest,
         events,
-        _audio: audio,
-        muted,
+        audio,
+        audio_queue,
+        audio_scratch: Vec::with_capacity(4096),
+        muted: false,
         key_pad: PadState::default(),
         prev_menu_combo: false,
         closed: false,
@@ -172,8 +171,9 @@ pub fn open_guest_session(
         let st = state.clone();
         let weak = window.as_weak();
         window.on_toggle_mute(move || {
-            let next = !st.borrow().muted.load(Ordering::Relaxed);
-            st.borrow().muted.store(next, Ordering::Relaxed);
+            let mut guard = st.borrow_mut();
+            guard.muted = !guard.muted;
+            let next = guard.muted;
             if let Some(w) = weak.upgrade() {
                 w.set_muted(next);
             }
@@ -291,6 +291,26 @@ pub fn open_guest_session(
                 w.set_frame(Image::from_rgba8(buf));
                 if !w.get_has_video() {
                     w.set_has_video(true);
+                }
+            }
+
+            // 2b. Push any decoded 48 kHz stereo PCM audio into SDL3 playback stream
+            {
+                let GuestState {
+                    audio,
+                    audio_queue,
+                    audio_scratch,
+                    muted,
+                    ..
+                } = &mut *guard;
+                audio_scratch.clear();
+                if let Ok(mut q) = audio_queue.lock() {
+                    audio_scratch.extend(q.drain(..));
+                }
+                if !*muted {
+                    if let Some(out) = audio.as_mut() {
+                        out.push_pcm(audio_scratch);
+                    }
                 }
             }
 
