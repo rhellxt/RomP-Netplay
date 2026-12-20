@@ -16,6 +16,7 @@ romp-netplay = { workspace = true }
 romp-proto = { workspace = true }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+cubeb = "0.38"
 arboard = "3"
 dirs = "7"
 dunce = "1"

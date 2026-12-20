@@ -3,13 +3,14 @@
 
 use crate::error::{Error, Result};
 use bytes::Bytes;
+use openh264::decoder::{Decoder, DecoderConfig};
 use openh264::encoder::{
     BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode,
     SpsPpsStrategy, UsageType,
 };
-use openh264::formats::{RgbaSliceU8, YUVBuffer};
+use openh264::formats::{RgbaSliceU8, YUVBuffer, YUVSource};
 use openh264::OpenH264API;
-use opus1::{Application, Bitrate, Channels, OpusEncoder, SampleRate};
+use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
 use tracing::info;
 
 const MAX_ENCODE_W: usize = 1280;
@@ -221,6 +222,81 @@ impl AudioEncoder {
     }
 }
 
+/// Decoded RGBA8888 video frame ready for display in `romp-app`.
+#[derive(Debug, Clone)]
+pub struct DecodedVideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Decodes Annex-B H.264 access units (from WebRTC RTP) into RGBA8888 frames.
+pub struct VideoDecoder {
+    decoder: Decoder,
+}
+
+impl VideoDecoder {
+    pub fn new() -> Result<Self> {
+        let config = DecoderConfig::new().debug(false);
+        let decoder = Decoder::with_api_config(OpenH264API::from_source(), config)
+            .map_err(|e| Error::Protocol(format!("init H.264 decoder: {e}")))?;
+        Ok(Self { decoder })
+    }
+
+    /// Decodes one Annex-B H.264 access unit. Returns `Ok(None)` if OpenH264 needs more
+    /// NAL units (e.g., SPS/PPS before the first IDR slice).
+    pub fn decode_annex_b(&mut self, annex_b: &[u8]) -> Result<Option<DecodedVideoFrame>> {
+        if annex_b.is_empty() {
+            return Ok(None);
+        }
+        let Some(yuv) = self
+            .decoder
+            .decode(annex_b)
+            .map_err(|e| Error::Protocol(format!("decode H.264 frame: {e}")))?
+        else {
+            return Ok(None);
+        };
+        let (w, h) = yuv.dimensions();
+        if w == 0 || h == 0 {
+            return Ok(None);
+        }
+        let mut rgba = vec![0u8; w * h * 4];
+        yuv.write_rgba8(&mut rgba);
+        Ok(Some(DecodedVideoFrame {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        }))
+    }
+}
+
+/// Decodes incoming 48 kHz stereo Opus RTP payloads into interleaved `i16` PCM.
+pub struct AudioDecoder {
+    decoder: OpusDecoder,
+    /// Maximum Opus frame is 120 ms = 5760 samples/channel = 11520 stereo `i16` samples.
+    pcm_buf: Vec<i16>,
+}
+
+impl AudioDecoder {
+    pub fn new() -> Result<Self> {
+        let decoder = OpusDecoder::new(SampleRate::Hz48000, Channels::Stereo)
+            .map_err(|e| Error::Protocol(format!("init Opus decoder: {e}")))?;
+        Ok(Self {
+            decoder,
+            pcm_buf: vec![0i16; 5760 * 2],
+        })
+    }
+
+    /// Decodes one Opus packet into interleaved 48 kHz stereo `i16` samples.
+    pub fn decode_packet(&mut self, packet: &[u8]) -> Result<&[i16]> {
+        let samples_per_channel = self
+            .decoder
+            .decode_i16(packet, 5760, &mut self.pcm_buf)
+            .map_err(|e| Error::Protocol(format!("decode Opus packet: {e}")))?;
+        Ok(&self.pcm_buf[..samples_per_channel * 2])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +343,34 @@ mod tests {
 
         // 1080p 16:9 -> capped to 1280x720.
         assert_eq!(target_dimensions(1920, 1080, 16.0 / 9.0), (1280, 720));
+    }
+
+    #[test]
+    fn roundtrips_h264_encode_decode() {
+        let mut enc = VideoEncoder::new();
+        let mut dec = VideoDecoder::new().unwrap();
+        let mut rgba = vec![0u8; 320 * 240 * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = [40, 160, 220, 255];
+        }
+        let encoded = enc
+            .encode_rgba(320, 240, 4.0 / 3.0, &rgba, true)
+            .unwrap()
+            .unwrap();
+        let decoded = dec.decode_annex_b(&encoded).unwrap().unwrap();
+        assert_eq!((decoded.width, decoded.height), (640, 480));
+        assert_eq!(decoded.rgba.len(), 640 * 480 * 4);
+    }
+
+    #[test]
+    fn roundtrips_opus_encode_decode() {
+        let mut enc = AudioEncoder::new().unwrap();
+        let mut dec = AudioDecoder::new().unwrap();
+        let pcm = vec![1200i16; OPUS_STEREO_FRAME_SAMPLES];
+        let mut packets = Vec::new();
+        enc.push_pcm(&pcm, &mut packets).unwrap();
+        assert_eq!(packets.len(), 1);
+        let decoded = dec.decode_packet(&packets[0]).unwrap();
+        assert_eq!(decoded.len(), OPUS_STEREO_FRAME_SAMPLES);
     }
 }

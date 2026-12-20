@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="crates/romp-app/ui/icons/app-icon.png" alt="RomP NETPLAY" width="140">
+  <img src="crates/romp-app/ui/icons/app-icon.png" alt="RomP Netplay" width="140">
 </p>
 
-<h1 align="center">RomP NETPLAY</h1>
+<h1 align="center">RomP Netplay</h1>
 
 <p align="center">
   <strong>WebRTC Streaming Netplay for <a href="https://github.com/RompEmu/RomP">RomP</a>, integrated with <a href="https://romm.app">RomM</a>.</strong>
@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Based on RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.2-6f42c1" alt="Netplay build">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.4-6f42c1" alt="Netplay build">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/status-active%20prototype-orange" alt="Status: Active Prototype">
@@ -18,13 +18,13 @@
 
 ---
 
-> **Fork Notice:** **RomP NETPLAY** is an independent fork of **[RomP](https://github.com/RompEmu/RomP)**, originally created by **Beshr Kayali Reinholdsson**.
+> **Fork Notice:** **RomP Netplay** is an independent fork of **[RomP](https://github.com/RompEmu/RomP)**, originally created by **Beshr Kayali Reinholdsson**.
 > All credit for the core application, sandboxed emulator runner, UI, and RomM integration goes to the original [RomP](https://github.com/RompEmu/RomP) project.
 > This fork focuses specifically on prototyping and developing **native WebRTC Netplay** compatible with RomM's Netplay server and EmulatorJS.
 
 ## About the Project
 
-**RomP NETPLAY** extends RomP with peer-to-peer **WebRTC streaming Netplay** powered by your self-hosted [RomM](https://romm.app) server.
+**RomP Netplay** extends RomP with peer-to-peer **WebRTC streaming Netplay** powered by your self-hosted [RomM](https://romm.app) server.
 
 Instead of requiring deterministic lockstep/rollback across identical emulator builds, the **Host** runs the game locally inside RomP's sandboxed emulator and streams video (H.264) and audio (Opus) in real time to **Guests**, while receiving remote controller inputs over a low-latency WebRTC DataChannel.
 
@@ -43,8 +43,8 @@ This enables **crossplay between native RomP and RomM's browser player (Emulator
 |---|---|---|
 | **Phase 1** | RomM Netplay signaling, room management & protocol crate (`romp-netplay`) | ✅ Done |
 | **Phase 2** | **Host Mode (MVP)** — In-game *Netplay (Host)* modal, configurable 2–4 player slots, optional room password, H.264 + Opus streaming, live crossplay with EmulatorJS in browser | ✅ Working |
-| **Phase 3** | **Guest Mode** — Browse and join open RomM Netplay rooms directly from RomP without downloading the ROM | 🚧 Next |
-| **Phase 4** | Hardware video encoding (VA-API / NVENC / VideoToolbox), UI polish & optional RomM client-token auth support | 📋 Planned |
+| **Phase 3** | **Guest Mode** — Browse and join open RomM Netplay rooms directly from RomP without downloading the ROM (H.264 + Opus playback, SDL3 gamepad + keyboard input) | ✅ Working |
+| **Phase 4** | Hardware video encoding (VA-API / NVENC / VideoToolbox), UI polish & optional RomM client-token auth support | 🚧 Next |
 
 ## Prebuilt Binaries
 
@@ -70,4 +70,4 @@ make appimage
 
 ## License
 
-Like the original RomP project, **RomP NETPLAY** is free software licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.
+Like the original RomP project, **RomP Netplay** is free software licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.

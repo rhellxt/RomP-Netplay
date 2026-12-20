@@ -14,7 +14,11 @@ on:
       version:
         required: true
         type: string
-        default: nightly
+        default: v0.25.0
+      windows_only:
+        description: Build Windows (.exe zip) only
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -30,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         # Build Linux packages on the oldest supported Ubuntu LTS.
-        os: ${{ fromJSON(inputs.appimage_only && '["ubuntu-22.04"]' || '["macos-latest","ubuntu-22.04","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.windows_only && '["windows-latest"]' || inputs.appimage_only && '["ubuntu-22.04"]' || '["macos-latest","ubuntu-22.04","windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -51,10 +55,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libegl-dev libfontconfig1-dev libpulse-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libxkbcommon-x11-0 patchelf appstream zsync
-      - name: Install Make
+            libxkbcommon-x11-0 nasm patchelf appstream zsync
+      - name: Install Make and NASM
         if: runner.os == 'Windows'
-        run: choco install make --no-progress -y
+        run: choco install make nasm --no-progress -y
       - run: make "$TARGET" VERSION="$VERSION"
         env:
           TARGET: ${{ inputs.appimage_only && 'appimage' || 'dist' }}

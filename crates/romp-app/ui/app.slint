@@ -25,6 +25,7 @@ export struct GameRow { cards: [GameCard], shelf: float }
 export struct Fact { label: string, value: string }
 export struct SteamRow { title: string, description: string, rarity: string, hidden: bool, icon: image }
 export struct Shot { image: image, loaded: bool }
+export struct NetplayRoomRow { session-id: string, room-name: string, host-name: string, players-label: string, has-password: bool }
 
 /// A controller button in a hint: its printed label, or a PlayStation symbol.
 component PadBadge inherits Rectangle {
@@ -53,7 +54,7 @@ component PadBadge inherits Rectangle {
 }
 
 export global Brand {
-    out property <string> name: "RomP NETPLAY";
+    out property <string> name: "RomP Netplay";
     out property <string> website: "https://github.com/rhellxt/RomP-Netplay";
     out property <string> website-label: "github.com/rhellxt/RomP-Netplay";
     out property <string> fork-author: "rhellxt";
@@ -1806,6 +1807,8 @@ component GamePage inherits FocusScope {
     callback play();
     callback play-installing();
     callback delete();
+    in property <bool> netplay-available;
+    callback open-netplay();
     callback open-game(int);
     in property <bool> show-collections;
     in property <bool> can-edit-collections;
@@ -1932,6 +1935,7 @@ component GamePage inherits FocusScope {
                                 play-installing => { root.play-installing(); }
                             }
                             if root.downloaded && !root.in-library && !root.busy: Button { text: @tr("Delete download"); clicked => { root.delete(); } }
+                            if root.netplay-available: Button { text: "Netplay…"; clicked => { root.open-netplay(); } }
                             if root.show-collections: Button {
                                 text: root.favorite ? @tr("♥ In favorites") : @tr("♡ Add to favorites");
                                 enabled: root.can-edit-collections;
@@ -3940,6 +3944,18 @@ export component AppWindow inherits Window {
     in property <int> game-file-index;
     in property <[bool]> game-files-downloaded;
     callback choose-game-file(int);
+    in-out property <bool> netplay-dialog-open;
+    in property <bool> netplay-loading;
+    in property <string> netplay-status;
+    in property <string> netplay-error;
+    in property <[NetplayRoomRow]> netplay-rooms;
+    in-out property <string> netplay-player-name;
+    in-out property <string> netplay-room-password;
+    in-out property <string> netplay-romm-user;
+    in-out property <string> netplay-romm-pass;
+    callback open-netplay-rooms();
+    callback refresh-netplay-rooms();
+    callback join-netplay-room(int, string, string, string, string);
     in property <int> grid-focus-row: -1;
     in-out property <length> grid-scroll <=> library.scroll-y;
     in property <float> grid-focus-top;
@@ -4172,6 +4188,8 @@ export component AppWindow inherits Window {
             play => { root.play-game(); }
             play-installing => { root.play-game-installing(); }
             delete => { root.delete-game(); }
+            netplay-available: !root.offline;
+            open-netplay => { root.open-netplay-rooms(); }
             conflict: root.save-conflict;
             conflict-text: root.conflict-text;
             keep-local => { root.keep-local-save(); }
@@ -4336,6 +4354,221 @@ export component AppWindow inherits Window {
         show-after-updates-toggled(on) => { root.whats-new-after-updates-toggled(on); }
         open-changelog => { root.open-url("https://github.com/RompEmu/RomP/blob/main/CHANGELOG.md"); }
         close => { root.whats-new-open = false; }
+    }
+    if root.netplay-dialog-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.scrim;
+
+        TouchArea { }
+
+        Rectangle {
+            width: min(parent.width - 48px, 520px);
+            height: min(parent.height - 48px, 560px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-large;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Netplay Rooms — " + root.game-title;
+                        font-size: Theme.font-title;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    Button {
+                        text: "Refresh";
+                        enabled: !root.netplay-loading;
+                        clicked => { root.refresh-netplay-rooms(); }
+                    }
+
+                    Button {
+                        text: "Close";
+                        clicked => { root.netplay-dialog-open = false; }
+                    }
+                }
+
+                if root.netplay-status != "": Text {
+                    text: root.netplay-status;
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                }
+
+                if root.netplay-error != "": Text {
+                    text: root.netplay-error;
+                    font-size: Theme.font-small;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+
+                // Open rooms list
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    border-radius: Theme.radius;
+                    background: Theme.surface-muted;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    if root.netplay-rooms.length == 0 && !root.netplay-loading: VerticalLayout {
+                        alignment: center;
+                        padding: 16px;
+
+                        Text {
+                            text: "No open Netplay rooms for this game.";
+                            font-size: Theme.font-body;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Open a room in RomP or EmulatorJS and click Refresh.";
+                            font-size: Theme.font-caption;
+                            color: Theme.text-subtle;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    if root.netplay-rooms.length > 0: ScrollView {
+                        width: 100%;
+                        height: 100%;
+
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+                            alignment: start;
+
+                            for room[idx] in root.netplay-rooms: Rectangle {
+                                height: 54px;
+                                border-radius: Theme.radius-small;
+                                background: Theme.surface-raised;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: (room.has-password ? "🔒 " : "") + room.room-name;
+                                            font-size: Theme.font-body;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "Host: " + room.host-name + "  •  " + room.players-label;
+                                            font-size: Theme.font-caption;
+                                            color: Theme.text-muted;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: "Join";
+                                            primary: true;
+                                            enabled: !root.netplay-loading;
+                                            clicked => {
+                                                root.join-netplay-room(
+                                                    idx,
+                                                    root.netplay-player-name,
+                                                    root.netplay-room-password,
+                                                    root.netplay-romm-user,
+                                                    root.netplay-romm-pass,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Join details (Player name, Room password, optional RomM login)
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Your player name";
+                            font-size: Theme.font-caption;
+                            color: Theme.text-muted;
+                        }
+                        LineEdit {
+                            text <=> root.netplay-player-name;
+                            placeholder-text: "Player";
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Room password (if locked)";
+                            font-size: Theme.font-caption;
+                            color: Theme.text-muted;
+                        }
+                        LineEdit {
+                            text <=> root.netplay-room-password;
+                            placeholder-text: "Optional";
+                            input-type: password;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "RomM session login (required on RomM 5.5 for rooms without a password; kept in memory only):";
+                    font-size: Theme.font-caption;
+                    color: Theme.text-subtle;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.netplay-romm-user;
+                        placeholder-text: "RomM username";
+                    }
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.netplay-romm-pass;
+                        placeholder-text: "RomM password";
+                        input-type: password;
+                    }
+                }
+            }
+        }
     }
     if root.dialog-open: Dialog {
         title: root.dialog-title;

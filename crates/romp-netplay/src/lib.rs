@@ -1,9 +1,10 @@
 //! Netplay signaling, room discovery, and input protocol for RomM / EmulatorJS crossplay.
 
-/// Build version tag for the RomP NETPLAY fork (incremented on every AppImage release build).
-pub const NETPLAY_VERSION: &str = "netplay.2";
+/// Build version tag for the RomP Netplay fork (incremented on every AppImage release build).
+pub const NETPLAY_VERSION: &str = "netplay.4";
 
 pub mod error;
+pub mod guest;
 pub mod host;
 pub mod input;
 pub mod media;
@@ -13,8 +14,10 @@ pub mod signaling;
 pub mod socketio;
 
 pub use error::{Error, Result};
+pub use guest::{GuestAudioQueue, GuestConfig, GuestEvent, NetplayGuest};
 pub use host::{HostConfig, HostEvent, NetplayHost};
 pub use input::{diff_pad_state, DataChannelMessage, InputEvent, RemotePadTracker};
+pub use media::DecodedVideoFrame;
 pub use protocol::{
     IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerInfo, PlayerRoster,
     RoomExtra, RoomList, RoomRequest, RoomSummary, SessionDescription,

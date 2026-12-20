@@ -35,6 +35,7 @@ mod looks;
 mod mapping;
 mod mouse;
 mod navigation;
+mod netplay_guest;
 mod notifications;
 mod pad_labels;
 mod paths;
@@ -113,7 +114,7 @@ fn main() -> anyhow::Result<()> {
         }))
         .init();
     tracing::info!(
-        "RomP NETPLAY {}-{} on {} {}",
+        "RomP Netplay {}-{} on {} {}",
         env!("CARGO_PKG_VERSION"),
         romp_netplay::NETPLAY_VERSION,
         std::env::consts::OS,

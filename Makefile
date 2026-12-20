@@ -43,7 +43,7 @@ LINUX_LIBDIR := /usr/lib/x86_64-linux-gnu
 APPIMAGE_LIBS := libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1
 APPIMAGE_LIB_PACKAGES := libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
 PACKAGE := $(DIST)/RomP-$(RELEASE)-$(ARCH)
-WINDOWS_NAME := RomP-$(RELEASE)-windows-$(ARCH)
+WINDOWS_NAME := RomP-$(APPIMAGE_TAG)-windows-$(ARCH)
 WINDOWS_ZIP := $(DIST)/$(WINDOWS_NAME).zip
 
 ifeq ($(OS),Windows_NT)

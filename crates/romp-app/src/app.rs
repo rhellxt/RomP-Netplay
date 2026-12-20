@@ -155,6 +155,8 @@ struct Controller {
     downloaded_choice: Cell<bool>,
     icon_requests: RefCell<HashSet<String>>,
     running: RefCell<Option<crate::play::RunningGame>>,
+    guest_session: RefCell<Option<crate::netplay_guest::GuestSession>>,
+    netplay_rooms: RefCell<Vec<(String, romp_netplay::RoomSummary)>>,
     session: RefCell<Option<activity::Session>>,
     notifications: RefCell<Vec<crate::romm::types::RemoteNotification>>,
     notifications_timer: RefCell<Option<Timer>>,
@@ -300,6 +302,8 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
         downloaded_choice: Cell::new(false),
         icon_requests: RefCell::default(),
         running: RefCell::new(None),
+        guest_session: RefCell::new(None),
+        netplay_rooms: RefCell::new(Vec::new()),
         session: RefCell::new(None),
         notifications: RefCell::default(),
         notifications_timer: RefCell::new(None),
@@ -519,6 +523,21 @@ impl Controller {
         ui.on_choose_game_file(|index| {
             if let Ok(index) = usize::try_from(index) {
                 with_controller(|c| c.choose_file(index));
+            }
+        });
+        ui.on_open_netplay_rooms(|| with_controller(|c| c.open_netplay_rooms()));
+        ui.on_refresh_netplay_rooms(|| with_controller(|c| c.refresh_netplay_rooms()));
+        ui.on_join_netplay_room(|index, player, room_pass, romm_user, romm_pass| {
+            if let Ok(index) = usize::try_from(index) {
+                with_controller(|c| {
+                    c.join_netplay_room(
+                        index,
+                        player.to_string(),
+                        room_pass.to_string(),
+                        romm_user.to_string(),
+                        romm_pass.to_string(),
+                    );
+                });
             }
         });
         ui.on_dialog_accepted(|value| with_controller(|c| c.dialog_accepted(value.to_string())));

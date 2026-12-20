@@ -23,7 +23,11 @@ impl Controller {
     }
 
     fn nav_tick(&self) {
-        if self.running.borrow().is_some() {
+        let netplay_modal = self.ui().is_some_and(|u| u.get_netplay_dialog_open());
+        if self.running.borrow().is_some()
+            || self.guest_session.borrow().is_some()
+            || netplay_modal
+        {
             self.nav_repeat.borrow_mut().update(0, DPAD, Instant::now());
             return;
         }

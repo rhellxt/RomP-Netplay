@@ -1,0 +1,204 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component NetplayGuestWindow inherits Window {
+    in property <string> window-title: "RomP Netplay (Guest)";
+    in property <string> room-name: "";
+    in property <string> player-slot: "P2";
+    in property <string> status-text: "Connecting...";
+    in property <string> players-text: "";
+    in property <string> error-text: "";
+    in property <bool> has-video: false;
+    in property <bool> muted: false;
+    in-out property <bool> menu-open: false;
+    in property <image> frame;
+
+    callback key-down(string);
+    callback key-up(string);
+    callback toggle-mute();
+    callback toggle-fullscreen();
+    callback leave-room();
+
+    title: root.window-title;
+    icon: @image-url("icons/app-icon.png");
+    preferred-width: 960px;
+    preferred-height: 720px;
+    min-width: 480px;
+    min-height: 360px;
+    background: #000000;
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.menu-open = !root.menu-open;
+                return accept;
+            }
+            if event.text == Key.F11 {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if !root.menu-open {
+                root.key-down(event.text);
+            }
+            accept
+        }
+
+        key-released(event) => {
+            root.key-up(event.text);
+            accept
+        }
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.frame;
+            image-fit: contain;
+            visible: root.has-video;
+        }
+
+        if !root.has-video: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #0d0f14;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding: 28px;
+
+                Text {
+                    text: root.room-name != "" ? root.room-name : "Netplay";
+                    font-size: Theme.font-title;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.status-text;
+                    font-size: Theme.font-body;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
+
+                if root.error-text != "": Text {
+                    text: root.error-text;
+                    font-size: Theme.font-body;
+                    color: Theme.danger;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 12px;
+
+                    Button {
+                        text: "Leave Room";
+                        clicked => {
+                            root.leave-room();
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.menu-open: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #000000aa;
+
+            Rectangle {
+                width: min(parent.width - 48px, 400px);
+                height: min(parent.height - 48px, 340px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.radius-large;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Netplay — " + root.room-name;
+                        font-size: Theme.font-title;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+
+                    Text {
+                        text: root.player-slot + " • " + root.status-text;
+                        font-size: Theme.font-body;
+                        color: Theme.text-muted;
+                    }
+
+                    if root.players-text != "": Text {
+                        text: root.players-text;
+                        font-size: Theme.font-caption;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    if root.error-text != "": Text {
+                        text: root.error-text;
+                        font-size: Theme.font-caption;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Button {
+                            text: root.muted ? "Unmute Audio" : "Mute Audio";
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.toggle-mute();
+                            }
+                        }
+
+                        Button {
+                            text: "Fullscreen";
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.toggle-fullscreen();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Button {
+                            text: "Resume";
+                            primary: true;
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.menu-open = false;
+                                focus-scope.focus();
+                            }
+                        }
+
+                        Button {
+                            text: "Leave Room";
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.leave-room();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

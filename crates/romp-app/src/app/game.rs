@@ -14,7 +14,7 @@ use crate::romm::types::ServerFile;
 use crate::rpcs3;
 use crate::store::GameDetail;
 use crate::xemu::{self, Xemu};
-use crate::{GameCard, Shot};
+use crate::{GameCard, NetplayRoomRow, Shot};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -1984,6 +1984,214 @@ fn fetching_status(id: i64, name: &'static str, fetching: crate::external::Fetch
         };
         c.game_status(id, text);
     });
+}
+
+impl Controller {
+    pub(super) fn open_netplay_rooms(&self) {
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        if ui.get_netplay_player_name().is_empty() {
+            let user = ui.get_user_label().to_string();
+            let default_name = if user.is_empty() {
+                "Player".to_string()
+            } else {
+                user
+            };
+            ui.set_netplay_player_name(default_name.into());
+        }
+        if ui.get_netplay_romm_user().is_empty() {
+            ui.set_netplay_romm_user(ui.get_user_label());
+        }
+        ui.set_netplay_error("".into());
+        ui.set_netplay_dialog_open(true);
+        self.refresh_netplay_rooms();
+    }
+
+    pub(super) fn refresh_netplay_rooms(&self) {
+        let Some(detail) = self.current_game() else {
+            return;
+        };
+        let Some(client) = self.client.borrow().clone() else {
+            if let Some(ui) = self.ui() {
+                ui.set_netplay_error("Not connected to a RomM server.".into());
+            }
+            return;
+        };
+        if let Some(ui) = self.ui() {
+            ui.set_netplay_loading(true);
+            ui.set_netplay_status("Loading open rooms...".into());
+            ui.set_netplay_error("".into());
+        }
+        let base_url = client.base().clone();
+        let auth = match client.token() {
+            Some(tok) => romp_netplay::NetplayAuth::BearerToken(tok.to_string()),
+            None => romp_netplay::NetplayAuth::Anonymous,
+        };
+        let game_id = detail.id;
+        self.shared.rt.spawn(async move {
+            let result = async {
+                let rest = romp_netplay::RestClient::new(base_url, auth)?;
+                rest.list_rooms(game_id).await
+            }
+            .await;
+            on_ui(move |c| {
+                if c.current_game_id() != Some(game_id) {
+                    return;
+                }
+                let Some(ui) = c.ui() else {
+                    return;
+                };
+                ui.set_netplay_loading(false);
+                match result {
+                    Ok(rooms) => {
+                        let entries: Vec<(String, romp_netplay::RoomSummary)> =
+                            rooms.into_iter().collect();
+                        let rows: Vec<NetplayRoomRow> = entries
+                            .iter()
+                            .map(|(sid, r)| NetplayRoomRow {
+                                session_id: sid.clone().into(),
+                                room_name: r.room_name.clone().into(),
+                                host_name: r.player_name.clone().into(),
+                                players_label: format!("{}/{} players", r.current, r.max).into(),
+                                has_password: r.has_password,
+                            })
+                            .collect();
+                        let count = rows.len();
+                        *c.netplay_rooms.borrow_mut() = entries;
+                        ui.set_netplay_rooms(ModelRc::new(VecModel::from(rows)));
+                        ui.set_netplay_status(if count == 0 {
+                            "0 open rooms".into()
+                        } else if count == 1 {
+                            "1 open room".into()
+                        } else {
+                            format!("{count} open rooms").into()
+                        });
+                    }
+                    Err(err) => {
+                        ui.set_netplay_status("".into());
+                        ui.set_netplay_error(format!("Failed to list rooms: {err}").into());
+                    }
+                }
+            });
+        });
+    }
+
+    pub(super) fn join_netplay_room(
+        &self,
+        index: usize,
+        player_name: String,
+        room_password: String,
+        romm_user: String,
+        romm_pass: String,
+    ) {
+        let Some(detail) = self.current_game() else {
+            return;
+        };
+        let Some((session_id, summary)) = self.netplay_rooms.borrow().get(index).cloned() else {
+            return;
+        };
+        let Some(client) = self.client.borrow().clone() else {
+            return;
+        };
+        if let Some(ui) = self.ui() {
+            ui.set_netplay_loading(true);
+            ui.set_netplay_error("".into());
+            ui.set_netplay_status("Joining room...".into());
+        }
+
+        let base_url = client.base().clone();
+        let token = client.token().map(str::to_string);
+        let game_id = detail.id;
+        let game_title = detail.title.clone();
+        let platform_slug = detail.platform_slug.clone();
+        let player_name = if player_name.trim().is_empty() {
+            "Player".to_string()
+        } else {
+            player_name.trim().to_string()
+        };
+        let password = (!room_password.is_empty()).then_some(room_password);
+        let romm_user = romm_user.trim().to_string();
+
+        self.shared.rt.spawn(async move {
+            let auth_res: Result<romp_netplay::NetplayAuth, String> = async {
+                if !romm_user.is_empty() && !romm_pass.is_empty() {
+                    let cookie = romp_netplay::RestClient::login_session_cookie(
+                        &base_url, &romm_user, &romm_pass,
+                    )
+                    .await
+                    .map_err(|e| format!("RomM login failed: {e}"))?;
+                    Ok(match token {
+                        Some(token) => romp_netplay::NetplayAuth::Both { token, cookie },
+                        None => romp_netplay::NetplayAuth::SessionCookie(cookie),
+                    })
+                } else if let Some(tok) = token {
+                    Ok(romp_netplay::NetplayAuth::BearerToken(tok))
+                } else {
+                    Ok(romp_netplay::NetplayAuth::Anonymous)
+                }
+            }
+            .await;
+
+            on_ui(move |c| {
+                if let Some(ui) = c.ui() {
+                    ui.set_netplay_loading(false);
+                }
+                let auth = match auth_res {
+                    Ok(a) => a,
+                    Err(msg) => {
+                        if let Some(ui) = c.ui() {
+                            ui.set_netplay_status("".into());
+                            ui.set_netplay_error(msg.into());
+                        }
+                        return;
+                    }
+                };
+                if let Some(prev) = c.guest_session.borrow_mut().take() {
+                    prev.close();
+                }
+                let config = romp_netplay::GuestConfig {
+                    base_url,
+                    auth,
+                    game_id,
+                    session_id,
+                    room_name: summary.room_name.clone(),
+                    player_name,
+                    password,
+                    ice_servers: Vec::new(),
+                };
+                let mappings = c.mappings.borrow().for_console(&platform_slug);
+                match crate::netplay_guest::open_guest_session(
+                    c.shared.rt.handle(),
+                    config,
+                    &game_title,
+                    c.gamepads.clone(),
+                    mappings,
+                    Box::new(|| {
+                        on_ui(|ctrl| {
+                            ctrl.guest_session.borrow_mut().take();
+                        });
+                    }),
+                ) {
+                    Ok(session) => {
+                        *c.guest_session.borrow_mut() = Some(session);
+                        if let Some(ui) = c.ui() {
+                            ui.set_netplay_dialog_open(false);
+                            ui.set_netplay_status("".into());
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(ui) = c.ui() {
+                            ui.set_netplay_status("".into());
+                            ui.set_netplay_error(
+                                format!("Failed to open Netplay window: {err}").into(),
+                            );
+                        }
+                    }
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]

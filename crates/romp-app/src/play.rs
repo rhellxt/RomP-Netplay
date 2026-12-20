@@ -1643,7 +1643,7 @@ pub fn launch(
     }
     ui.set_game_title(
         format!(
-            "{} — RomP NETPLAY ({})",
+            "{} — RomP Netplay ({})",
             opts.title,
             romp_netplay::NETPLAY_VERSION
         )
