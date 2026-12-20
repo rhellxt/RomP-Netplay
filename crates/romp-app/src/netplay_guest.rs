@@ -33,6 +33,7 @@ struct GuestState {
     audio_queue: GuestAudioQueue,
     audio_scratch: Vec<i16>,
     muted: bool,
+    volume: u8,
     key_pad: PadState,
     prev_menu_combo: bool,
     closed: bool,
@@ -146,6 +147,7 @@ pub fn open_guest_session(
         audio_queue,
         audio_scratch: Vec::with_capacity(4096),
         muted: false,
+        volume: 100,
         key_pad: PadState::default(),
         prev_menu_combo: false,
         closed: false,
@@ -199,6 +201,23 @@ pub fn open_guest_session(
             let next = guard.muted;
             if let Some(w) = weak.upgrade() {
                 w.set_muted(next);
+            }
+        });
+    }
+
+    // Independent guest volume slider (0..=100)
+    {
+        let st = state.clone();
+        let weak = window.as_weak();
+        window.on_volume_changed(move |vol| {
+            let clamped = vol.clamp(0, 100) as u8;
+            let mut guard = st.borrow_mut();
+            guard.volume = clamped;
+            if clamped > 0 && guard.muted {
+                guard.muted = false;
+                if let Some(w) = weak.upgrade() {
+                    w.set_muted(false);
+                }
             }
         });
     }
@@ -369,13 +388,20 @@ pub fn open_guest_session(
                     audio_queue,
                     audio_scratch,
                     muted,
+                    volume,
                     ..
                 } = &mut *guard;
                 audio_scratch.clear();
                 if let Ok(mut q) = audio_queue.lock() {
                     audio_scratch.extend(q.drain(..));
                 }
-                if !*muted {
+                if !*muted && *volume > 0 {
+                    let vol = i32::from(*volume);
+                    if vol < 100 {
+                        for s in audio_scratch.iter_mut() {
+                            *s = ((i32::from(*s) * vol) / 100) as i16;
+                        }
+                    }
                     if let Some(out) = audio.as_mut() {
                         out.push_pcm(audio_scratch);
                     }

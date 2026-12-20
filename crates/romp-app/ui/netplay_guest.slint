@@ -1,4 +1,4 @@
-import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component NetplayGuestWindow inherits Window {
@@ -11,6 +11,7 @@ export component NetplayGuestWindow inherits Window {
     in property <string> error-text: "";
     in property <bool> has-video: false;
     in property <bool> muted: false;
+    in-out property <int> volume: 100;
     in-out property <bool> show-stats: false;
     in-out property <bool> menu-open: false;
     in property <[string]> chat-messages;
@@ -20,6 +21,7 @@ export component NetplayGuestWindow inherits Window {
     callback key-down(string);
     callback key-up(string);
     callback toggle-mute();
+    callback volume-changed(int);
     callback toggle-fullscreen();
     callback send-chat(string);
     callback leave-room();
@@ -139,7 +141,7 @@ export component NetplayGuestWindow inherits Window {
 
             Rectangle {
                 width: min(parent.width - 48px, 460px);
-                height: min(parent.height - 48px, 470px);
+                height: min(parent.height - 48px, 510px);
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 border-radius: Theme.radius-large;
@@ -244,6 +246,37 @@ export component NetplayGuestWindow inherits Window {
                                 root.send-chat(root.chat-input);
                                 root.chat-input = "";
                             }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            text: @tr("Volume");
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 0;
+                            maximum: 100;
+                            value: root.muted ? 0 : root.volume;
+                            changed(v) => {
+                                root.volume = round(v);
+                                root.volume-changed(root.volume);
+                            }
+                        }
+
+                        Text {
+                            text: (root.muted ? 0 : root.volume) + "%";
+                            font-size: Theme.font-small;
+                            color: Theme.text;
+                            width: 38px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
                         }
                     }
 
