@@ -21,7 +21,7 @@ use crate::signaling::{SignalingClient, SignalingEvent};
 use romp_proto::audio::AudioReader;
 use romp_proto::msg::PadState;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -150,6 +150,8 @@ impl VideoSlot {
 pub struct NetplayHost {
     stop_flag: Arc<AtomicBool>,
     video_slot: Arc<VideoSlot>,
+    keyframe_flag: Arc<AtomicBool>,
+    quality: Arc<AtomicU8>,
     audio_reader: Arc<AudioReader>,
     chat_tx: mpsc::UnboundedSender<String>,
     shutdown_tx: Option<mpsc::UnboundedSender<()>>,
@@ -171,7 +173,7 @@ impl NetplayHost {
         let has_peers = Arc::new(AtomicBool::new(false));
         let (chat_tx, chat_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
-        let quality = config.quality;
+        let quality = Arc::new(AtomicU8::new(quality_to_u8(config.quality)));
 
         let video_track = Arc::new(TrackLocalStaticSample::new(
             RTCRtpCodecCapability {
@@ -208,10 +210,11 @@ impl NetplayHost {
             let peers = Arc::clone(&has_peers);
             let track = Arc::clone(&video_track);
             let rt_handle = rt.clone();
+            let qual = Arc::clone(&quality);
             std::thread::Builder::new()
                 .name("romp-netplay-video".into())
                 .spawn(move || {
-                    video_encode_loop(stop, slot, kf, peers, track, rt_handle, quality);
+                    video_encode_loop(stop, slot, kf, peers, track, rt_handle, qual);
                 })
                 .ok()
         };
@@ -259,12 +262,21 @@ impl NetplayHost {
         Self {
             stop_flag,
             video_slot,
+            keyframe_flag,
+            quality,
             audio_reader,
             chat_tx,
             shutdown_tx: Some(shutdown_tx),
             video_thread,
             audio_thread,
         }
+    }
+
+    /// Updates the Host video streaming quality live without disconnecting guests.
+    pub fn set_quality(&self, quality: StreamQuality) {
+        self.quality
+            .store(quality_to_u8(quality), Ordering::Relaxed);
+        self.keyframe_flag.store(true, Ordering::Release);
     }
 
     /// Broadcasts a chat message to all connected players in the room.
@@ -305,6 +317,14 @@ impl Drop for NetplayHost {
     }
 }
 
+fn quality_to_u8(q: StreamQuality) -> u8 {
+    match q {
+        StreamQuality::Low => 0,
+        StreamQuality::Balanced => 1,
+        StreamQuality::High => 2,
+    }
+}
+
 fn video_encode_loop(
     stop: Arc<AtomicBool>,
     slot: Arc<VideoSlot>,
@@ -312,11 +332,13 @@ fn video_encode_loop(
     has_peers: Arc<AtomicBool>,
     track: Arc<TrackLocalStaticSample>,
     rt: tokio::runtime::Handle,
-    quality: StreamQuality,
+    quality_atomic: Arc<AtomicU8>,
 ) {
-    let mut encoder = VideoEncoder::with_quality(quality);
+    let mut current_quality =
+        StreamQuality::from_index(i32::from(quality_atomic.load(Ordering::Relaxed)));
+    let mut encoder = VideoEncoder::with_quality(current_quality);
     let mut last_sent = Instant::now();
-    let min_interval = quality.min_frame_interval();
+    let mut min_interval = current_quality.min_frame_interval();
 
     while !stop.load(Ordering::Relaxed) {
         let Some(frame) = slot.take_wait(&stop, Duration::from_millis(50)) else {
@@ -324,6 +346,14 @@ fn video_encode_loop(
         };
         if !has_peers.load(Ordering::Relaxed) {
             continue;
+        }
+        let requested_quality =
+            StreamQuality::from_index(i32::from(quality_atomic.load(Ordering::Relaxed)));
+        if requested_quality != current_quality {
+            current_quality = requested_quality;
+            min_interval = current_quality.min_frame_interval();
+            encoder.set_quality(current_quality);
+            info!(quality = ?current_quality, "Netplay stream quality updated live");
         }
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(last_sent);

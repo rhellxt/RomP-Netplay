@@ -1465,6 +1465,13 @@ impl Game {
         }));
     }
 
+    fn set_netplay_quality(&self, quality_index: i32) {
+        let quality = romp_netplay::StreamQuality::from_index(quality_index);
+        if let Some(host) = self.netplay_host.borrow().as_ref() {
+            host.set_quality(quality);
+        }
+    }
+
     fn send_netplay_chat(&self, message: String) {
         let trimmed = message.trim();
         if trimmed.is_empty() {
@@ -2404,6 +2411,10 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
                 );
             });
         }
+    });
+    window.on_set_netplay_quality({
+        let with = with.clone();
+        move |quality| with(&|g| g.set_netplay_quality(quality))
     });
     window.on_send_netplay_chat({
         let with = with.clone();

@@ -103,6 +103,18 @@ impl VideoEncoder {
         }
     }
 
+    pub fn quality(&self) -> StreamQuality {
+        self.quality
+    }
+
+    /// Updates streaming quality live; re-initializes OpenH264 on the next frame with fresh SPS/PPS.
+    pub fn set_quality(&mut self, quality: StreamQuality) {
+        if self.quality != quality {
+            self.quality = quality;
+            self.encoder = None;
+        }
+    }
+
     /// Encodes one RGBA8888 frame. Automatically corrects pixel aspect ratio (matching the
     /// core's display `aspect` so EmulatorJS's `drawVideoToCanvas` never crops the frame),
     /// upscales small retro frames for sharper 4:2:0 chroma, caps at 720p, and re-initializes

@@ -612,6 +612,7 @@ export component GameWindow inherits Window {
     callback close-netplay();
     callback start-netplay-host(string, string, int, int, string);
     callback stop-netplay-host();
+    callback set-netplay-quality(int);
     callback send-netplay-chat(string);
     callback key-event(string, bool, bool, KeyboardModifiers) -> bool;
     callback pointer(float, float, bool);
@@ -1008,7 +1009,7 @@ export component GameWindow inherits Window {
         TouchArea { }
         Rectangle {
             width: min(parent.width - 32px, 460px);
-            height: min(parent.height - 48px, root.netplay-hosting ? 460px : 460px);
+            height: min(parent.height - 48px, root.netplay-hosting ? 500px : 460px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface-raised;
@@ -1085,6 +1086,17 @@ export component GameWindow inherits Window {
                         text: "P" + (i + 1) + "  ·  " + player;
                         font-size: Theme.font-body;
                         color: Theme.text-strong;
+                    }
+                    Stepper {
+                        label: @tr("Stream quality");
+                        value: root.netplay-quality == 0 ? @tr("Low (1 Mbps · 30 fps)")
+                            : root.netplay-quality == 2 ? @tr("High (4 Mbps · 60 fps)")
+                            : @tr("Balanced (2 Mbps · 60 fps)");
+                        focused: false;
+                        step(d) => {
+                            root.netplay-quality = max(0, min(2, root.netplay-quality + d));
+                            root.set-netplay-quality(root.netplay-quality);
+                        }
                     }
                     MenuDivider { }
                     Text { horizontal-alignment: Locale.start; text: @tr("Room chat"); font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }

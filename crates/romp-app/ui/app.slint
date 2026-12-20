@@ -3956,12 +3956,11 @@ export component AppWindow inherits Window {
     in property <string> netplay-status;
     in property <string> netplay-error;
     in property <[NetplayRoomRow]> netplay-rooms;
-    in-out property <string> netplay-player-name;
     in-out property <string> netplay-room-password;
     callback open-netplay-lobby();
     callback open-netplay-rooms();
     callback refresh-netplay-rooms();
-    callback join-netplay-room(int, string, string);
+    callback join-netplay-room(int, string);
     in property <int> grid-focus-row: -1;
     in-out property <length> grid-scroll <=> library.scroll-y;
     in property <float> grid-focus-top;
@@ -4501,7 +4500,6 @@ export component AppWindow inherits Window {
                                             clicked => {
                                                 root.join-netplay-room(
                                                     idx,
-                                                    root.netplay-player-name,
                                                     root.netplay-room-password,
                                                 );
                                             }
@@ -4513,22 +4511,26 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // Join details (Player name & optional Room password)
+                // Join details (RomM username is used automatically; optional Room password)
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 12px;
 
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 4px;
+                        alignment: center;
+                        spacing: 2px;
 
                         Text {
-                            text: @tr("Your player name");
+                            text: @tr("Joining as");
                             font-size: Theme.font-caption;
                             color: Theme.text-muted;
                         }
-                        LineEdit {
-                            text <=> root.netplay-player-name;
-                            placeholder-text: @tr("Player");
+                        Text {
+                            text: root.user-label != "" ? root.user-label : @tr("Player");
+                            font-size: Theme.font-body;
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
                         }
                     }
 

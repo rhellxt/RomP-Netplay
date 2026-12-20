@@ -2001,15 +2001,6 @@ impl Controller {
             return false;
         };
         self.netplay_lobby_mode.set(lobby_mode);
-        if ui.get_netplay_player_name().is_empty() {
-            let user = ui.get_user_label().to_string();
-            let default_name = if user.is_empty() {
-                "Player".to_string()
-            } else {
-                user
-            };
-            ui.set_netplay_player_name(default_name.into());
-        }
         ui.set_netplay_dialog_title(title.into());
         ui.set_netplay_error("".into());
         ui.set_netplay_dialog_open(true);
@@ -2156,12 +2147,7 @@ impl Controller {
         });
     }
 
-    pub(super) fn join_netplay_room(
-        &self,
-        index: usize,
-        player_name: String,
-        room_password: String,
-    ) {
+    pub(super) fn join_netplay_room(&self, index: usize, room_password: String) {
         let Some(entry) = self.netplay_rooms.borrow().get(index).cloned() else {
             return;
         };
@@ -2173,10 +2159,14 @@ impl Controller {
             Some(tok) => romp_netplay::NetplayAuth::BearerToken(tok.to_string()),
             None => romp_netplay::NetplayAuth::Anonymous,
         };
-        let player_name = if player_name.trim().is_empty() {
+        let user = self
+            .ui()
+            .map(|u| u.get_user_label().to_string())
+            .unwrap_or_default();
+        let player_name = if user.trim().is_empty() {
             "Player".to_string()
         } else {
-            player_name.trim().to_string()
+            user.trim().to_string()
         };
         let password = (!room_password.is_empty()).then_some(room_password);
 
