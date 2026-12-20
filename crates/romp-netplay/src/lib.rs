@@ -1,7 +1,7 @@
 //! Netplay signaling, room discovery, and input protocol for RomM / EmulatorJS crossplay.
 
 /// Build version tag for the RomP Netplay fork (incremented on every AppImage release build).
-pub const NETPLAY_VERSION: &str = "netplay.4";
+pub const NETPLAY_VERSION: &str = "netplay.5";
 
 pub mod error;
 pub mod guest;

@@ -10,7 +10,7 @@ others, AMD's FidelityFX FSR and the blur includes by TroggleMonkey are MIT, and
 colour space tools after Asmodean are GPL-2.0 or later.
 mdapt by Sp00kyFox, the colour lookup passes, the NTSC passes guest(r) based on
 Themaister's NTSC shader, the vector glow trails and image adjustment by hunterk,
-gristleVHS by torridgristle and the sunset gaussian blur it uses state no license of
+gristleVHS by torridgristle, crt-mattias by Mattias Gustavsson, and the sunset gaussian blur it uses state no license of
 their own and are distributed here as part of that collection.
 
 Only the files used by RomP's presets are copied here. In fsr-pass1.slang,

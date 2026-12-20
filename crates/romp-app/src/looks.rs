@@ -10,6 +10,7 @@ pub enum Look {
     Smooth,
     #[serde(alias = "CrtTv", alias = "CrtMonitor")]
     Crt,
+    CrtMattias,
     Handheld,
     SmoothedPixelArt,
     Sharpened3d,
@@ -17,12 +18,13 @@ pub enum Look {
     VectorGlow,
 }
 
-pub const LOOKS: [(Look, &str); 8] = [
+pub const LOOKS: [(Look, &str); 9] = [
     (Look::Sharp, gettext_noop!("Sharp pixels")),
     (Look::Smooth, gettext_noop!("Smooth")),
     (Look::SmoothedPixelArt, gettext_noop!("Smoothed pixel art")),
     (Look::Sharpened3d, gettext_noop!("Sharpened 3D")),
     (Look::Crt, "CRT"),
+    (Look::CrtMattias, "CRT Mattias"),
     (Look::Vhs, gettext_noop!("VHS tape")),
     (Look::Handheld, gettext_noop!("Handheld screen")),
     (Look::VectorGlow, gettext_noop!("Vector glow")),
@@ -243,7 +245,7 @@ pub fn available(platform: &str) -> Vec<Look> {
             Look::SmoothedPixelArt => !three_d,
             Look::Sharpened3d => three_d,
             Look::VectorGlow => platform == "vectrex",
-            Look::Sharp | Look::Smooth | Look::Crt | Look::Vhs => true,
+            Look::Sharp | Look::Smooth | Look::Crt | Look::CrtMattias | Look::Vhs => true,
         })
         .collect()
 }
@@ -300,6 +302,7 @@ pub fn preset(look: Look, platform: &str) -> Option<&'static str> {
         Look::Sharp => Some("pixel-art-scaling/sharp-shimmerless.slangp"),
         Look::Smooth => None,
         Look::Crt => Some("crt/crt-guest-advanced.slangp"),
+        Look::CrtMattias => Some("crt/crt-mattias.slangp"),
         Look::Handheld => Some(match platform {
             "gb" => "handheld/gameboy-pocket.slangp",
             "gbc" => "handheld/gameboy-color-dot-matrix-white-bg.slangp",
@@ -1120,6 +1123,7 @@ mod tests {
                 "Smooth",
                 "Smoothed pixel art",
                 "CRT",
+                "CRT Mattias",
                 "VHS tape"
             ]
         );
