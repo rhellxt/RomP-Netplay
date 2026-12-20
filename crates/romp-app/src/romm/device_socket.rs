@@ -165,6 +165,7 @@ async fn run(
 /// Checks certificates the way reqwest does for RomP's other requests.
 fn tls_config() -> rustls::ClientConfig {
     use rustls_platform_verifier::ConfigVerifierExt;
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     rustls::ClientConfig::with_platform_verifier().expect("platform certificate verifier")
 }
 

@@ -95,6 +95,7 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<()> {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // The old data folder only moves into a data folder that isn't there yet, so the log
     // folder inside it comes after.
     let adopted = paths::adopt_legacy_data(&paths::data_dir());
@@ -112,8 +113,9 @@ fn main() -> anyhow::Result<()> {
         }))
         .init();
     tracing::info!(
-        "RomP {} on {} {}",
+        "RomP NETPLAY {}-{} on {} {}",
         env!("CARGO_PKG_VERSION"),
+        romp_netplay::NETPLAY_VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH
     );

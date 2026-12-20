@@ -47,6 +47,19 @@ pub enum GraphicsFailure {
 
 pub type GraphicsFailed = Box<dyn Fn(GraphicsFailure)>;
 
+/// RomM session details needed to host a Netplay room from inside a running game.
+#[derive(Clone)]
+pub struct NetplayLaunch {
+    pub rt: tokio::runtime::Handle,
+    pub base_url: url::Url,
+    pub token: Option<String>,
+    pub game_id: i64,
+    pub default_room_name: String,
+    pub default_player_name: String,
+}
+
+type NetplayAuthReady = Result<romp_netplay::HostConfig, String>;
+
 pub struct GameOptions {
     pub core: PathBuf,
     pub rom: PathBuf,
@@ -90,6 +103,7 @@ pub struct GameOptions {
     pub achievements: Option<crate::achievements::popups::Launch>,
     pub look: Option<LookOptions>,
     pub smoke: Option<crate::smoke::Smoke>,
+    pub netplay: Option<NetplayLaunch>,
 }
 
 pub struct CoreGame {
@@ -209,6 +223,7 @@ pub fn run(
             popups_changed: Box::new(|_, _| {}),
             placements: Vec::new(),
             save_placement: Box::new(|_, _| {}),
+            netplay: None,
         },
         |_, _| {},
         || {},
@@ -306,6 +321,18 @@ struct Game {
     thumbnail_frame: Cell<u32>,
     recent_thumbnail: RefCell<Option<image::RgbaImage>>,
     thumbnails: (std::sync::mpsc::Sender<u8>, std::sync::mpsc::Receiver<u8>),
+    netplay_launch: Option<NetplayLaunch>,
+    netplay_open: Cell<bool>,
+    netplay_host: RefCell<Option<romp_netplay::NetplayHost>>,
+    netplay_events: (
+        std::sync::mpsc::Sender<romp_netplay::HostEvent>,
+        std::sync::mpsc::Receiver<romp_netplay::HostEvent>,
+    ),
+    netplay_auth: (
+        std::sync::mpsc::Sender<NetplayAuthReady>,
+        std::sync::mpsc::Receiver<NetplayAuthReady>,
+    ),
+    netplay_remote_ports: RefCell<HashSet<u8>>,
 }
 
 const MENU_RESUME: i32 = 0;
@@ -432,6 +459,8 @@ impl Game {
             match command {
                 Command::Send(AppMsg::LoadSlot(slot)) => self.load_slot(slot),
                 Command::Send(AppMsg::SaveSlot(slot)) => self.save_slot(slot),
+                Command::Send(AppMsg::Pad { port, .. })
+                    if self.netplay_remote_ports.borrow().contains(&port) => {}
                 Command::Send(msg) => self.send(&msg),
                 Command::Menu => self.toggle_menu(),
                 Command::TogglePause => self.set_paused(!self.paused.get()),
@@ -1299,6 +1328,13 @@ impl Game {
     }
 
     fn key(&self, text: &str, mods: crate::mapping::Mods, pressed: bool, repeat: bool) -> bool {
+        if self.netplay_open.get() {
+            if pressed && !repeat && text.chars().eq([char::from(slint::platform::Key::Escape)]) {
+                self.close_netplay();
+                return true;
+            }
+            return false;
+        }
         if closes_window(text, mods) {
             if pressed && !repeat {
                 (self.finish)();
@@ -1352,9 +1388,209 @@ impl Game {
             if self.focus_paused.replace(false) && !self.menu_open.get() {
                 self.set_paused(false);
             }
-        } else if self.smoke.is_none() && self.pause_unfocused.get() && !self.paused.get() {
+        } else if self.smoke.is_none()
+            && self.pause_unfocused.get()
+            && !self.paused.get()
+            && !self.is_netplay_hosting()
+        {
             self.focus_paused.set(true);
             self.set_paused(true);
+        }
+    }
+
+    fn is_netplay_hosting(&self) -> bool {
+        self.netplay_host.borrow().is_some()
+    }
+
+    fn open_netplay(&self) {
+        if self.netplay_launch.is_none() {
+            return;
+        }
+        self.netplay_open.set(true);
+        let ui = self.primary();
+        ui.set_netplay_error("".into());
+        ui.set_netplay_open(true);
+    }
+
+    fn close_netplay(&self) {
+        self.netplay_open.set(false);
+        self.primary().set_netplay_open(false);
+    }
+
+    fn start_netplay_host(
+        &self,
+        room_name: String,
+        player_name: String,
+        max_players: i32,
+        room_password: String,
+        login_user: String,
+        login_pass: String,
+    ) {
+        let Some(launch) = self.netplay_launch.clone() else {
+            return;
+        };
+        let room_name = room_name.trim().to_string();
+        let player_name = player_name.trim().to_string();
+        if room_name.is_empty() {
+            self.primary()
+                .set_netplay_error("Enter a room name.".into());
+            return;
+        }
+        let player_name = if player_name.is_empty() {
+            "Host".to_string()
+        } else {
+            player_name
+        };
+
+        let ui = self.primary();
+        ui.set_netplay_error("".into());
+        ui.set_netplay_connecting(true);
+        ui.set_netplay_status("Connecting to RomM Netplay…".into());
+
+        let tx = self.netplay_auth.0.clone();
+        let rt = launch.rt.clone();
+        rt.spawn(async move {
+            let user = login_user.trim().to_string();
+            let pass = login_pass;
+            let cookie = if !user.is_empty() && !pass.is_empty() {
+                match romp_netplay::RestClient::login_session_cookie(&launch.base_url, &user, &pass)
+                    .await
+                {
+                    Ok(c) => Some(c),
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("RomM login failed: {e}")));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+
+            let auth = match (launch.token, cookie) {
+                (Some(token), Some(cookie)) => romp_netplay::NetplayAuth::Both { token, cookie },
+                (Some(token), None) => romp_netplay::NetplayAuth::BearerToken(token),
+                (None, Some(cookie)) => romp_netplay::NetplayAuth::SessionCookie(cookie),
+                (None, None) => romp_netplay::NetplayAuth::Anonymous,
+            };
+
+            let _ = tx.send(Ok(romp_netplay::HostConfig {
+                base_url: launch.base_url,
+                auth,
+                game_id: launch.game_id,
+                room_name,
+                player_name,
+                max_players: u32::try_from(max_players).unwrap_or(4).clamp(2, 4),
+                password: (!room_password.trim().is_empty())
+                    .then(|| room_password.trim().to_string()),
+                ice_servers: Vec::new(),
+            }));
+        });
+    }
+
+    fn stop_netplay_host(&self) {
+        if let Some(mut host) = self.netplay_host.borrow_mut().take() {
+            host.stop();
+        }
+        let ports: Vec<u8> = self.netplay_remote_ports.borrow_mut().drain().collect();
+        for port in ports {
+            self.send(&AppMsg::Pad {
+                port,
+                state: romp_proto::msg::PadState::default(),
+            });
+        }
+        let ui = self.primary();
+        ui.set_netplay_hosting(false);
+        ui.set_netplay_connecting(false);
+        ui.set_netplay_label("Netplay (Host)".into());
+        ui.set_netplay_status("Host a WebRTC room for RomM browser players.".into());
+        ui.set_netplay_players(ModelRc::new(VecModel::default()));
+    }
+
+    fn poll_netplay(&self) {
+        while let Ok(ready) = self.netplay_auth.1.try_recv() {
+            let ui = self.primary();
+            match ready {
+                Ok(config) => {
+                    let Some(launch) = self.netplay_launch.as_ref() else {
+                        ui.set_netplay_connecting(false);
+                        continue;
+                    };
+                    self.stop_netplay_host();
+                    ui.set_netplay_connecting(true);
+                    ui.set_netplay_status("Opening room on RomM…".into());
+                    let audio = self.session.borrow().audio.clone();
+                    let ev_tx = self.netplay_events.0.clone();
+                    let host =
+                        romp_netplay::NetplayHost::start(&launch.rt, config, audio, move |ev| {
+                            let _ = ev_tx.send(ev);
+                        });
+                    *self.netplay_host.borrow_mut() = Some(host);
+                }
+                Err(msg) => {
+                    ui.set_netplay_connecting(false);
+                    ui.set_netplay_error(msg.into());
+                    ui.set_netplay_status("Host a WebRTC room for RomM browser players.".into());
+                }
+            }
+        }
+
+        while let Ok(event) = self.netplay_events.1.try_recv() {
+            let ui = self.primary();
+            match event {
+                romp_netplay::HostEvent::RoomOpened { room_name, .. } => {
+                    ui.set_netplay_connecting(false);
+                    ui.set_netplay_hosting(true);
+                    ui.set_netplay_error("".into());
+                    ui.set_netplay_label(format!("Netplay  ·  Live ({room_name})").into());
+                    ui.set_netplay_status(
+                        format!("Room \"{room_name}\" is live on RomM. Waiting for players…")
+                            .into(),
+                    );
+                    self.close_netplay();
+                    self.set_menu(false);
+                    flash(ui, format!("Netplay room live: {room_name}"));
+                }
+                romp_netplay::HostEvent::PlayersChanged {
+                    players,
+                    remote_ports,
+                } => {
+                    let count = players.len();
+                    let new_set: HashSet<u8> = remote_ports.into_iter().collect();
+                    let prev_count = self.netplay_remote_ports.borrow().len();
+                    *self.netplay_remote_ports.borrow_mut() = new_set;
+                    let model: Vec<slint::SharedString> =
+                        players.into_iter().map(Into::into).collect();
+                    ui.set_netplay_players(ModelRc::new(VecModel::from(model)));
+                    ui.set_netplay_label(format!("Netplay  ·  Live ({count})").into());
+                    ui.set_netplay_status(
+                        format!("Room live  ·  {count} player(s) connected").into(),
+                    );
+                    let new_remote = self.netplay_remote_ports.borrow().len();
+                    if new_remote > prev_count {
+                        flash(ui, format!("Netplay: Player {} joined", new_remote + 1));
+                    } else if new_remote < prev_count {
+                        flash(ui, "Netplay: a guest left the room".to_string());
+                    }
+                }
+                romp_netplay::HostEvent::RemotePad { port, state } => {
+                    self.send(&AppMsg::Pad { port, state });
+                }
+                romp_netplay::HostEvent::PeerState { socket_id, state } => {
+                    tracing::info!(peer = %socket_id, state = %state, "netplay peer state");
+                }
+                romp_netplay::HostEvent::Error(err) => {
+                    self.stop_netplay_host();
+                    ui.set_netplay_error(err.clone().into());
+                    ui.set_netplay_open(true);
+                    self.netplay_open.set(true);
+                    flash(ui, format!("Netplay error: {err}"));
+                }
+                romp_netplay::HostEvent::Stopped => {
+                    if self.netplay_host.borrow().is_some() {
+                        self.stop_netplay_host();
+                    }
+                }
+            }
         }
     }
 
@@ -1405,7 +1641,14 @@ pub fn launch(
     if !crate::i18n::applied() {
         crate::i18n::apply(crate::i18n::pick(0));
     }
-    ui.set_game_title(format!("{} — RomP", opts.title).into());
+    ui.set_game_title(
+        format!(
+            "{} — RomP NETPLAY ({})",
+            opts.title,
+            romp_netplay::NETPLAY_VERSION
+        )
+        .into(),
+    );
     ui.set_game_name(opts.title.clone().into());
     ui.set_mouse_mode(opts.mouse);
     ui.set_menu_key(if opts.computer { "F12" } else { "Esc" }.into());
@@ -1424,6 +1667,15 @@ pub fn launch(
         ui.set_screenshot_key(label(Hotkey::Screenshot));
     }
     ui.set_has_menu(true);
+    if let Some(np) = &opts.netplay {
+        ui.set_netplay_available(true);
+        ui.set_netplay_label("Netplay (Host)".into());
+        ui.set_netplay_status("Host a WebRTC room for RomM browser players.".into());
+        ui.set_netplay_room_name(np.default_room_name.clone().into());
+        ui.set_netplay_player_name(np.default_player_name.clone().into());
+        ui.set_netplay_max_players(4);
+        ui.set_netplay_login_user(np.default_player_name.clone().into());
+    }
     ui.set_status(tr!("Starting…").into());
     let mut windows = vec![ui];
     if opts.split_screens {
@@ -1454,6 +1706,7 @@ pub fn launch(
                 // Whether the session ended in hardcore mode, which RomM records with the save.
                 let hardcore = game.as_ref().is_some_and(|g| g.hardcore.get());
                 if let Some(game) = game {
+                    game.stop_netplay_host();
                     game.write_auto_thumbnail();
                     game.save_placements();
                     game.capture_mouse(false);
@@ -1528,6 +1781,12 @@ pub fn launch(
             thumbnail_frame: Cell::new(0),
             recent_thumbnail: RefCell::new(None),
             thumbnails: std::sync::mpsc::channel(),
+            netplay_launch: opts.netplay.clone(),
+            netplay_open: Cell::new(false),
+            netplay_host: RefCell::new(None),
+            netplay_events: std::sync::mpsc::channel(),
+            netplay_auth: std::sync::mpsc::channel(),
+            netplay_remote_ports: RefCell::default(),
         }
     });
     let _ = game
@@ -1643,6 +1902,21 @@ pub fn launch(
                 if let Some(info) = session.frames.read_into(last_seq, &mut buf) {
                     last_seq = info.seq;
                     fresh = true;
+                    if let Some(host) = game.netplay_host.borrow().as_ref() {
+                        let turns = game.rotation.get() % 4;
+                        if turns != 0 {
+                            let (rotated, w, h) =
+                                crate::rotation::rotate(&buf, info.width, info.height, turns);
+                            let aspect = if turns % 2 == 1 && info.aspect > 0.0 {
+                                1.0 / info.aspect
+                            } else {
+                                info.aspect
+                            };
+                            host.push_video_frame(w, h, aspect, &rotated);
+                        } else {
+                            host.push_video_frame(info.width, info.height, info.aspect, &buf);
+                        }
+                    }
                     frame_count = frame_count.wrapping_add(1);
                     if !frame_shown {
                         frame_shown = true;
@@ -1687,6 +1961,7 @@ pub fn launch(
             }
             game.thumbnail_written();
             game.screenshot_saved();
+            game.poll_netplay();
             game.show_achievements(std::time::Instant::now());
             for event in events {
                 if let SessionEvent::Runner(RunnerMsg::AchievementsRequest {
@@ -2096,6 +2371,33 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     window.on_open_controllers({
         let with = with.clone();
         move || with(&|g| (g.open_controllers)())
+    });
+    window.on_open_netplay({
+        let with = with.clone();
+        move || with(&|g| g.open_netplay())
+    });
+    window.on_close_netplay({
+        let with = with.clone();
+        move || with(&|g| g.close_netplay())
+    });
+    window.on_start_netplay_host({
+        let with = with.clone();
+        move |room, player, max_players, room_pw, login_user, login_pass| {
+            with(&|g| {
+                g.start_netplay_host(
+                    room.to_string(),
+                    player.to_string(),
+                    max_players,
+                    room_pw.to_string(),
+                    login_user.to_string(),
+                    login_pass.to_string(),
+                );
+            });
+        }
+    });
+    window.on_stop_netplay_host({
+        let with = with.clone();
+        move || with(&|g| g.stop_netplay_host())
     });
     window.on_quit({
         let with = with.clone();

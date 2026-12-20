@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Context, Result};
+use romp_proto::audio::AudioReader;
 use romp_proto::frame::FrameReader;
 use romp_proto::msg::{AppMsg, RunnerMsg};
 use romp_proto::socket::{UnixListener, UnixStream};
@@ -52,11 +53,17 @@ pub enum SessionEvent {
 pub struct Session {
     stream: UnixStream,
     pub frames: FrameReader,
+    pub audio: Arc<AudioReader>,
     events: Receiver<SessionEvent>,
     child: Arc<Mutex<Child>>,
 }
 
-pub fn runner_args(cfg: &SessionConfig, socket: &Path, frames: &str) -> Vec<OsString> {
+pub fn runner_args(
+    cfg: &SessionConfig,
+    socket: &Path,
+    frames: &str,
+    audio: Option<&str>,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "--core".into(),
         cfg.core.clone().into_os_string(),
@@ -73,6 +80,10 @@ pub fn runner_args(cfg: &SessionConfig, socket: &Path, frames: &str) -> Vec<OsSt
         "--frames".into(),
         frames.into(),
     ];
+    if let Some(audio) = audio {
+        args.push("--audio".into());
+        args.push(audio.into());
+    }
     if let Some(slot) = cfg.load_slot {
         args.push("--load-slot".into());
         args.push(slot.to_string().into());
@@ -114,12 +125,14 @@ impl Session {
         let id = unique_id();
         let frames_name = format!("/romp-{id}");
         let frames = FrameReader::create(&frames_name).context("create frame buffer")?;
+        let audio_name = format!("/romp-a-{id}");
+        let audio = Arc::new(AudioReader::create(&audio_name).context("create audio buffer")?);
         let socket = std::env::temp_dir().join(format!("romp-{id}.sock"));
         let listener = UnixListener::bind(&socket).context("bind runner socket")?;
         listener.set_nonblocking(true)?;
         let mut command = Command::new(&cfg.runner);
         command
-            .args(runner_args(cfg, &socket, &frames_name))
+            .args(runner_args(cfg, &socket, &frames_name, Some(&audio_name)))
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         #[cfg(windows)]
@@ -194,6 +207,7 @@ impl Session {
         Ok(Self {
             stream,
             frames,
+            audio,
             events,
             child,
         })
@@ -358,7 +372,7 @@ mod tests {
         cfg.jit = true;
         cfg.load_slot = Some(2);
         cfg.options = vec![("puae_kickstart".into(), "auto".into())];
-        let args = runner_args(&cfg, Path::new("/tmp/c.sock"), "/romp-1");
+        let args = runner_args(&cfg, Path::new("/tmp/c.sock"), "/romp-1", None);
         let expected: Vec<OsString> = [
             "--core",
             "/cores/snes9x_libretro.dylib",
@@ -390,7 +404,7 @@ mod tests {
     fn states_dir_is_passed_to_the_runner() {
         let mut cfg = config("/bin/runner".into());
         cfg.states_dir = "/data/saves/7/swanstation".into();
-        let args = runner_args(&cfg, Path::new("/tmp/c.sock"), "/romp-1");
+        let args = runner_args(&cfg, Path::new("/tmp/c.sock"), "/romp-1", None);
         let at = args.iter().position(|a| a == "--states-dir").unwrap();
         assert_eq!(args[at + 1], OsString::from("/data/saves/7/swanstation"));
     }
@@ -399,7 +413,7 @@ mod tests {
     fn only_a_run_that_installs_a_system_tells_the_runner_so() {
         let mut cfg = config("/bin/runner".into());
         let asks = |cfg: &SessionConfig| {
-            runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1")
+            runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1", None)
                 .iter()
                 .any(|a| a == "--install-system")
         };
@@ -412,7 +426,7 @@ mod tests {
     fn a_kept_disc_folder_is_passed_to_the_runner_only_when_there_is_one() {
         let mut cfg = config("/bin/runner".into());
         let kept = |cfg: &SessionConfig| {
-            let args = runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1");
+            let args = runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1", None);
             args.iter()
                 .position(|a| a == "--disc-cache")
                 .map(|i| args[i + 1].clone())
@@ -426,7 +440,7 @@ mod tests {
     fn automatic_saves_can_be_turned_off() {
         let mut cfg = config("/bin/runner".into());
         let has_flag = |cfg: &SessionConfig| {
-            runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1")
+            runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1", None)
                 .iter()
                 .any(|a| a == "--no-auto-state")
         };
@@ -439,7 +453,7 @@ mod tests {
     fn lowered_volume_is_passed_to_the_runner() {
         let mut cfg = config("/bin/runner".into());
         let volume = |cfg: &SessionConfig| {
-            let args = runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1");
+            let args = runner_args(cfg, Path::new("/tmp/c.sock"), "/romp-1", None);
             args.iter()
                 .position(|a| a == "--volume")
                 .map(|i| args[i + 1].clone())

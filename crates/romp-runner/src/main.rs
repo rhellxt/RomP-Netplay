@@ -2,6 +2,7 @@ use anyhow::Context;
 use clap::Parser;
 use parking_lot::Mutex;
 use romp_libretro::{self as lr, HwContextProvider};
+use romp_proto::audio::{self as audio_shm, AudioWriter};
 use romp_proto::frame::{self, FrameWriter, SrcFormat};
 use romp_proto::msg::{AppMsg, RunnerMsg};
 use romp_runner::achievements::Achievements;
@@ -71,6 +72,8 @@ struct Args {
     socket: PathBuf,
     #[arg(long)]
     frames: String,
+    #[arg(long)]
+    audio: Option<String>,
     #[arg(long)]
     load_slot: Option<u8>,
     #[arg(long)]
@@ -198,6 +201,15 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
         FrameWriter::open(&args.frames).context("open frame buffer")?,
     ));
     let _ = frame::unlink(&args.frames);
+    if let Some(audio_name) = &args.audio {
+        match AudioWriter::open(audio_name) {
+            Ok(writer) => {
+                let _ = audio_shm::unlink(audio_name);
+                frontend.audio.lock().set_tap(writer);
+            }
+            Err(e) => warn!("could not open netplay audio tap {audio_name}: {e}"),
+        }
+    }
     std::fs::create_dir_all(&args.save_dir)?;
     std::fs::create_dir_all(&args.states_dir)?;
     std::fs::create_dir_all(&args.system_dir)?;
@@ -350,6 +362,7 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
         }
         Err(e) => {
             tracing::warn!("no sound, as the audio output couldn't open: {e}");
+            frontend.audio.lock().set_tap_core_rate(sample_rate);
             None
         }
     };

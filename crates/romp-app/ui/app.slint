@@ -53,9 +53,11 @@ component PadBadge inherits Rectangle {
 }
 
 export global Brand {
-    out property <string> name: "RomP";
-    out property <string> website: "https://github.com/RompEmu/RomP";
-    out property <string> website-label: "github.com/RompEmu/RomP";
+    out property <string> name: "RomP NETPLAY";
+    out property <string> website: "https://github.com/rhellxt/RomP-Netplay";
+    out property <string> website-label: "github.com/rhellxt/RomP-Netplay";
+    out property <string> fork-author: "rhellxt";
+    out property <string> fork-author-website: "https://github.com/rhellxt";
     out property <string> author: "Beshr Kayali Reinholdsson";
     out property <string> author-website: "https://beshr.com";
     out property <string> translate-website: "https://crowdin.com/project/romp";
@@ -3568,7 +3570,12 @@ component AboutDialog inherits Rectangle {
                 Rectangle { height: 5px; }
                 Row {
                     alignment: center;
-                    Text { horizontal-alignment: Locale.start; text: @tr("By"); font-size: Theme.font-small; color: Theme.text-secondary; vertical-alignment: center; }
+                    Text { horizontal-alignment: Locale.start; text: "Netplay by"; font-size: Theme.font-small; color: Theme.text-secondary; vertical-alignment: center; }
+                    LinkButton { text: Brand.fork-author; clicked => { root.open-link(Brand.fork-author-website); } }
+                }
+                Row {
+                    alignment: center;
+                    Text { horizontal-alignment: Locale.start; text: "Based on RomP by"; font-size: Theme.font-caption; color: Theme.text-muted; vertical-alignment: center; }
                     LinkButton { text: Brand.author; clicked => { root.open-link(Brand.author-website); } }
                 }
                 Rectangle { height: 16px; }

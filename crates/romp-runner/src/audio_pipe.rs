@@ -2,10 +2,12 @@ use crate::audio::AudioProducer;
 use crate::resample::{apply_volume, LowPass, RateControl, Resampler, TARGET_FILL};
 use parking_lot::Mutex;
 use ringbuf::traits::{Observer, Producer};
+use romp_proto::audio::AudioWriter;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const PUSH_TIMEOUT: Duration = Duration::from_millis(500);
+const TAP_RATE: u32 = 48_000;
 
 pub struct AudioPipe {
     producer: Option<AudioProducer>,
@@ -16,6 +18,11 @@ pub struct AudioPipe {
     rate: RateControl,
     volume: u8,
     frames: u64,
+    /// Optional shared-memory tap for Netplay audio streaming (always resampled to 48 kHz stereo).
+    tap: Option<AudioWriter>,
+    tap_resampler: Resampler,
+    tap_low_pass: LowPass,
+    tap_conversion: f64,
 }
 
 impl Default for AudioPipe {
@@ -28,6 +35,10 @@ impl Default for AudioPipe {
             rate: RateControl::default(),
             volume: 100,
             frames: 0,
+            tap: None,
+            tap_resampler: Resampler::default(),
+            tap_low_pass: LowPass::new(1.0, 1.0),
+            tap_conversion: 1.0,
         }
     }
 }
@@ -39,9 +50,23 @@ impl AudioPipe {
         self.producer = Some(producer);
     }
 
+    pub fn set_tap(&mut self, tap: AudioWriter) {
+        tap.set_sample_rate(TAP_RATE);
+        self.tap = Some(tap);
+    }
+
+    pub fn set_tap_core_rate(&mut self, core: u32) {
+        if core == 0 {
+            return;
+        }
+        self.tap_conversion = f64::from(TAP_RATE) / f64::from(core);
+        self.tap_low_pass = LowPass::new(f64::from(core), f64::from(TAP_RATE));
+    }
+
     pub fn set_rates(&mut self, core: u32, device: u32) {
         self.conversion = f64::from(device) / f64::from(core);
         self.low_pass = LowPass::new(f64::from(core), f64::from(device));
+        self.set_tap_core_rate(core);
     }
 
     /// Tops the buffer up with silence, at the start and after a pause has let it run dry, so the
@@ -82,6 +107,22 @@ pub fn push(audio: &SharedAudio, samples: &[i16]) -> usize {
     let prepared = {
         let mut pipe = audio.lock();
         pipe.frames += frames as u64;
+        if pipe.tap.as_ref().is_some_and(AudioWriter::is_active) {
+            let ratio = pipe.tap_conversion;
+            let AudioPipe {
+                tap,
+                tap_resampler,
+                tap_low_pass,
+                ..
+            } = &mut *pipe;
+            if let Some(tap) = tap {
+                let mut smooth = Vec::with_capacity(samples.len());
+                tap_low_pass.process(samples, &mut smooth);
+                let mut tapped = Vec::with_capacity((samples.len() as f64 * ratio) as usize + 8);
+                tap_resampler.process(&smooth, ratio, &mut tapped);
+                tap.write(&tapped);
+            }
+        }
         if pipe.producer.is_none() {
             return frames;
         }

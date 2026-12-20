@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 romp-cheevos = { workspace = true }
+romp-netplay = { workspace = true }
 romp-proto = { workspace = true }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

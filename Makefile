@@ -1,6 +1,8 @@
 CARGO_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+NETPLAY_VERSION := $(shell sed -n 's/^pub const NETPLAY_VERSION: &str = "\(.*\)";/\1/p' crates/romp-netplay/src/lib.rs | head -n 1)
 VERSION ?= $(CARGO_VERSION)
 RELEASE := $(VERSION:v%=%)
+APPIMAGE_TAG := $(if $(NETPLAY_VERSION),$(RELEASE)-$(NETPLAY_VERSION),$(RELEASE))
 ARCH := $(shell uname -m)
 
 DIST := dist
@@ -31,7 +33,7 @@ MACOS_ZIP := $(DIST)/RomP-$(RELEASE)-macos-$(ARCH).zip
 LINUX_NAME := RomP-$(RELEASE)-linux-$(ARCH)
 LINUX_TAR := $(DIST)/$(LINUX_NAME).tar.gz
 APPDIR := $(DIST)/RomP.AppDir
-APPIMAGE := $(DIST)/RomP-$(RELEASE)-$(ARCH).AppImage
+APPIMAGE := $(DIST)/RomP-$(APPIMAGE_TAG)-$(ARCH).AppImage
 # For AppImageUpdate and the like: nightlies follow the nightly release, releases the latest one.
 APPIMAGE_CHANNEL := $(if $(filter nightly,$(RELEASE)),nightly,latest)
 APPIMAGE_UPDATE := gh-releases-zsync|RompEmu|RomP|$(APPIMAGE_CHANNEL)|RomP-*-$(ARCH).AppImage.zsync

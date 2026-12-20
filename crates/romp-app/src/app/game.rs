@@ -1704,6 +1704,25 @@ impl Controller {
             achievements,
             look: Some(self.look_options(&detail.platform_slug)),
             smoke: None,
+            netplay: self.client.borrow().clone().map(|client| {
+                let user = self
+                    .ui
+                    .upgrade()
+                    .map(|u| u.get_user_label().to_string())
+                    .unwrap_or_default();
+                play::NetplayLaunch {
+                    rt: self.shared.rt.handle().clone(),
+                    base_url: client.base().clone(),
+                    token: client.token().map(str::to_string),
+                    game_id: detail.id,
+                    default_room_name: detail.title.clone(),
+                    default_player_name: if user.is_empty() {
+                        "Host".to_string()
+                    } else {
+                        user
+                    },
+                }
+            }),
             screenshot_taken: {
                 let id = detail.id;
                 Box::new(move |path| {
