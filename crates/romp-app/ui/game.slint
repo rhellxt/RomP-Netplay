@@ -922,10 +922,11 @@ export component GameWindow inherits Window {
 
         if root.netplay-hosting && !root.menu-open && !root.netplay-open && root.netplay-chat-toasts.length > 0: VerticalLayout {
             x: 16px;
-            y: parent.height - self.preferred-height - 16px;
+            y: 16px;
             width: min(parent.width - 32px, 360px);
+            height: self.preferred-height;
             spacing: 6px;
-            alignment: end;
+            alignment: start;
             for line in root.netplay-chat-toasts: Rectangle {
                 height: np-toast-txt.preferred-height + 12px;
                 border-radius: 8px;

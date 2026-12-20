@@ -67,50 +67,57 @@ export component NetplayGuestWindow inherits Window {
             visible: root.has-video;
         }
 
-        // Optional live stats HUD pill in top-left corner
-        if root.has-video && root.show-stats && root.stats-text != "": Rectangle {
+        // Top-left HUD stack: optional live stats pill + floating auto-expiring chat messages
+        if root.has-video && ((root.show-stats && root.stats-text != "") || (!root.menu-open && root.chat-toasts.length > 0)): VerticalLayout {
             x: 12px;
             y: 12px;
-            width: hud-label.preferred-width + 20px;
-            height: 28px;
-            border-radius: 14px;
-            background: #000000b8;
-            border-width: 1px;
-            border-color: #ffffff24;
-
-            hud-label := Text {
-                text: root.stats-text;
-                font-size: Theme.font-caption;
-                font-weight: 600;
-                color: #e6e8eb;
-                vertical-alignment: center;
-                horizontal-alignment: center;
-            }
-        }
-
-        // Floating auto-expiring chat messages in bottom-left corner
-        if root.has-video && !root.menu-open && root.chat-toasts.length > 0: VerticalLayout {
-            x: 14px;
-            y: parent.height - self.preferred-height - 14px;
-            width: min(parent.width - 28px, 360px);
+            width: min(parent.width - 24px, 360px);
+            height: self.preferred-height;
             spacing: 6px;
-            alignment: end;
+            alignment: start;
 
-            for line in root.chat-toasts: Rectangle {
-                height: toast-txt.preferred-height + 12px;
-                border-radius: 8px;
-                background: #0c0f18cc;
-                border-width: 1px;
-                border-color: #ffffff22;
+            if root.show-stats && root.stats-text != "": HorizontalLayout {
+                alignment: start;
 
-                toast-txt := Text {
-                    x: 10px;
-                    y: 6px;
-                    width: parent.width - 20px;
-                    text: line;
-                    font-size: Theme.font-small;
-                    color: #f1f5f9;
-                    wrap: word-wrap;
+                Rectangle {
+                    width: hud-label.preferred-width + 20px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #000000b8;
+                    border-width: 1px;
+                    border-color: #ffffff24;
+
+                    hud-label := Text {
+                        text: root.stats-text;
+                        font-size: Theme.font-caption;
+                        font-weight: 600;
+                        color: #e6e8eb;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if !root.menu-open: VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                for line in root.chat-toasts: Rectangle {
+                    height: toast-txt.preferred-height + 12px;
+                    border-radius: 8px;
+                    background: #0c0f18cc;
+                    border-width: 1px;
+                    border-color: #ffffff22;
+
+                    toast-txt := Text {
+                        x: 10px;
+                        y: 6px;
+                        width: parent.width - 20px;
+                        text: line;
+                        font-size: Theme.font-small;
+                        color: #f1f5f9;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

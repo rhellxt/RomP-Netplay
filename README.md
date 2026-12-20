@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Based on RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.12-6f42c1" alt="Netplay build">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.13-6f42c1" alt="Netplay build">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/status-active%20prototype-orange" alt="Status: Active Prototype">
