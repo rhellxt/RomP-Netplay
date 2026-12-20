@@ -220,6 +220,10 @@ msgid "Signed in"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Netplay Lobby"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint
 msgid "About"
 msgstr ""
@@ -353,6 +357,7 @@ msgstr ""
 #: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
 #: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
 msgid "Close"
 msgstr ""
 
@@ -362,6 +367,10 @@ msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "Delete download"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Netplay…"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
@@ -955,10 +964,6 @@ msgid "Version {} is available"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "By"
-msgstr ""
-
-#: crates/romp-app/ui/app.slint
 msgid "Games and saves come from your RomM server."
 msgstr ""
 
@@ -992,6 +997,10 @@ msgid "GitHub"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Netplay Rooms"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "Library"
 msgstr ""
 
@@ -1019,6 +1028,38 @@ msgstr ""
 msgid "{} on GitHub"
 msgstr ""
 
+#: crates/romp-app/ui/app.slint
+msgid "No open Netplay rooms found."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Open a room in RomP or EmulatorJS and click Refresh."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Host"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Join"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Joining as"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Player"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Room password (if locked)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Optional"
+msgstr ""
+
 #: crates/romp-app/ui/game.slint
 msgid "Paused"
 msgstr ""
@@ -1027,6 +1068,7 @@ msgstr ""
 msgid "Running"
 msgstr ""
 
+#: crates/romp-app/ui/game.slint
 #: crates/romp-app/ui/game.slint
 msgid "Resume"
 msgstr ""
@@ -1055,6 +1097,7 @@ msgstr ""
 msgid "Hardcore mode: loading states is off."
 msgstr ""
 
+#: crates/romp-app/ui/game.slint
 #: crates/romp-app/ui/game.slint
 msgid "Volume"
 msgstr ""
@@ -1145,6 +1188,120 @@ msgstr ""
 
 #: crates/romp-app/ui/game.slint
 msgid "Retry"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Netplay (Host)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Hosting as"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Room name (required)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Enter a room name"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Max players"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Stream quality"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Low (1 Mbps · 30 fps)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "High (4 Mbps · 60 fps)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Balanced (2 Mbps · 60 fps)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Room password (optional)"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Leave empty for public room"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Starting…"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Start Hosting"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Players in room:"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+msgid "Room chat"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+msgid "No messages yet."
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+msgid "Type a message…"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/game.slint
+msgid "Send"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Stop Hosting"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Connecting…"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Netplay"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Leave Room"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Unmute"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Mute"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Hide stats"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Show stats"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Fullscreen"
 msgstr ""
 
 #: crates/romp-app/ui/slots.slint

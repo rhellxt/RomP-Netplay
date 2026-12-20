@@ -276,6 +276,30 @@ msgstr ""
 msgid "Updating {name}…"
 msgstr ""
 
+#: crates/romp-app/src/app/game.rs
+msgid "Netplay Lobby"
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
+msgid "Netplay Rooms"
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
+msgid "Not connected to a RomM server."
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
+msgid "Loading open rooms…"
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
+msgid "0 open rooms"
+msgstr ""
+
+#: crates/romp-app/src/app/game.rs
+msgid "1 open room"
+msgstr ""
+
 #: crates/romp-app/src/app/history.rs
 msgid "No earlier saves yet."
 msgstr ""
