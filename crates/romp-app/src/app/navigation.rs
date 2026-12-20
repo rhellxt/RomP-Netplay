@@ -6,6 +6,7 @@ use crate::input::{A, B, DOWN, L, LEFT, R, RIGHT, START, UP, X, Y};
 use crate::mapping::BUTTONS;
 use crate::navigation::{move_in_grid, Dir};
 use crate::pad_labels::{badge, Badge, Family};
+use slint::winit_030::WinitWindowAccessor;
 use slint::ComponentHandle;
 use slint::{Model, ModelRc, Timer, TimerMode, VecModel};
 use std::time::{Duration, Instant};
@@ -23,10 +24,17 @@ impl Controller {
     }
 
     fn nav_tick(&self) {
-        let netplay_modal = self.ui().is_some_and(|u| u.get_netplay_dialog_open());
-        if self.running.borrow().is_some()
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        let focused = ui
+            .window()
+            .with_winit_window(slint::winit_030::winit::window::Window::has_focus)
+            .unwrap_or(false);
+        if !focused
+            || self.running.borrow().is_some()
             || self.guest_session.borrow().is_some()
-            || netplay_modal
+            || ui.get_netplay_dialog_open()
         {
             self.nav_repeat.borrow_mut().update(0, DPAD, Instant::now());
             return;
