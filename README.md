@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Based on RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.13-6f42c1" alt="Netplay build">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.19-6f42c1" alt="Netplay build">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/status-active%20prototype-orange" alt="Status: Active Prototype">
@@ -28,7 +28,18 @@
 
 Instead of requiring deterministic lockstep/rollback across identical emulator builds, the **Host** runs the game locally inside RomP's sandboxed emulator and streams video (H.264) and audio (Opus) in real time to **Guests**, while receiving remote controller inputs over a low-latency WebRTC DataChannel.
 
-This enables **crossplay between native RomP and RomM's browser player (EmulatorJS)** — you can host a room in RomP and have friends join directly from their web browser, or (soon) from another RomP instance.
+This enables **crossplay between native RomP (Linux & Windows) and RomM's browser player (EmulatorJS)** — you can host a room in RomP and have friends join directly from another RomP instance or from their web browser.
+
+## RomM Server Requirements
+
+> **Important:** Stock **RomM 5.5.x** only authenticates `/netplay/socket.io` using browser session cookies. For **RomP Netplay** to authenticate seamlessly using your paired RomM Client Token (`rmm_...`), you have two options:
+>
+> 1. **Patch your existing RomM 5.5.x server** using the included script [`scripts/patch_romm_netplay_token.py`](scripts/patch_romm_netplay_token.py) (reversible, creates an automatic `.bak` backup):
+>    ```bash
+>    docker exec -i romm python3 - < scripts/patch_romm_netplay_token.py
+>    docker restart romm
+>    ```
+> 2. **Use `romm-arena` (recommended, coming soon):** A dedicated RomM fork by **rhellxt** with **100% native compatibility** out of the box (Client Token Netplay auth, global Netplay lobby, zero-ROM browser WebRTC player, and TURN support).
 
 ## Architecture
 
@@ -43,8 +54,8 @@ This enables **crossplay between native RomP and RomM's browser player (Emulator
 |---|---|---|
 | **Phase 1** | RomM Netplay signaling, room management & protocol crate (`romp-netplay`) | ✅ Done |
 | **Phase 2** | **Host Mode (MVP)** — In-game *Netplay (Host)* modal, configurable 2–4 player slots, optional room password, H.264 + Opus streaming, live crossplay with EmulatorJS in browser | ✅ Working |
-| **Phase 3** | **Guest Mode** — Browse and join open RomM Netplay rooms directly from RomP without downloading the ROM (H.264 + Opus playback, SDL3 gamepad + keyboard input) | ✅ Working |
-| **Phase 4** | Hardware video encoding (VA-API / NVENC / VideoToolbox), UI polish & optional RomM client-token auth support | 🚧 Next |
+| **Phase 3** | **Guest Mode & Client Token Auth** — Browse and join open RomM Netplay rooms directly from RomP without downloading the ROM (H.264 + Opus playback, SDL3 audio/gamepad + keyboard input, paired RomM Client Token authentication, cross-platform Linux & Windows verified) | ✅ Working |
+| **Phase 4** | **GPU Hardware Encoding & UI Polish** — Hardware H.264 encoding via GPU (`NVENC` / `VA-API` / `AMF` / `QSV` / `MediaFoundation` / `VideoToolbox`) with automatic `OpenH264` CPU fallback, Host & Guest Stats HUD (showing active GPU/CPU), live stream quality switching, Room Chat + floating toasts, Host & Play from game page, and CRT Mattias shader | 🚧 In Progress |
 
 ## Prebuilt Binaries
 

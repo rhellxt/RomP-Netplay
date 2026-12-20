@@ -82,6 +82,10 @@ pub enum GuestEvent {
         players: Vec<String>,
     },
     ConnectionState(String),
+    HostInfo {
+        encoder: String,
+        hw: bool,
+    },
     Chat(ChatMessage),
     HostLeft,
     Error(String),
@@ -216,6 +220,7 @@ enum InternalMsg {
     SignalOut(OutgoingSignal),
     DataChannelOpen(Arc<RTCDataChannel>),
     HostLeft,
+    HostInfo { encoder: String, hw: bool },
     ConnectionState(String),
 }
 
@@ -334,6 +339,9 @@ async fn run_guest_loop(
                         info!("Host signaled host-left");
                         let _ = event_tx.send(GuestEvent::HostLeft);
                         break;
+                    }
+                    InternalMsg::HostInfo { encoder, hw } => {
+                        let _ = event_tx.send(GuestEvent::HostInfo { encoder, hw });
                     }
                     InternalMsg::ConnectionState(state) => {
                         let _ = event_tx.send(GuestEvent::ConnectionState(state));
@@ -523,6 +531,23 @@ fn attach_guest_callbacks(
                             if let Ok(parsed) = serde_json::from_str::<DataChannelMessage>(text) {
                                 if parsed.is_host_left() {
                                     let _ = tx_msg.send(InternalMsg::HostLeft);
+                                    return;
+                                }
+                            }
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+                                if val.get("type").and_then(|v| v.as_str()) == Some("host-info") {
+                                    if let Some(encoder) =
+                                        val.get("encoder").and_then(|v| v.as_str())
+                                    {
+                                        let hw = val
+                                            .get("hw")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(false);
+                                        let _ = tx_msg.send(InternalMsg::HostInfo {
+                                            encoder: encoder.to_owned(),
+                                            hw,
+                                        });
+                                    }
                                 }
                             }
                         }

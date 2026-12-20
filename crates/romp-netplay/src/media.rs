@@ -1,5 +1,6 @@
-//! Software H.264 (Constrained Baseline via OpenH264) and Opus (via opus1) encoders
-//! for cross-platform WebRTC streaming to browsers and native RomP guests.
+//! H.264 (GPU hardware via `ffmpeg` NVENC / VA-API / AMF / QSV / MediaFoundation / VideoToolbox
+//! with automatic OpenH264 CPU fallback) and Opus (via opus1) encoders for cross-platform WebRTC
+//! streaming to browsers and native RomP guests.
 
 use crate::error::{Error, Result};
 use bytes::Bytes;
@@ -11,7 +12,11 @@ use openh264::encoder::{
 use openh264::formats::{RgbaSliceU8, YUVBuffer, YUVSource};
 use openh264::OpenH264API;
 use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
-use tracing::info;
+use std::io::{Read, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{mpsc, OnceLock};
+use std::time::Duration;
+use tracing::{info, warn};
 
 const KEYFRAME_INTERVAL_FRAMES: u32 = 120;
 
@@ -60,8 +65,8 @@ impl StreamQuality {
 
     pub fn min_frame_interval(self) -> std::time::Duration {
         match self {
-            Self::Low => std::time::Duration::from_millis(33),
-            Self::Balanced | Self::High => std::time::Duration::from_millis(16),
+            Self::Low => std::time::Duration::from_millis(30),
+            Self::Balanced | Self::High => std::time::Duration::from_millis(14),
         }
     }
 }
@@ -71,14 +76,528 @@ pub const OPUS_FRAME_SAMPLES_PER_CHANNEL: usize = 960;
 pub const OPUS_STEREO_FRAME_SAMPLES: usize = OPUS_FRAME_SAMPLES_PER_CHANNEL * 2;
 pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 
-/// Encodes RGBA8888 game frames into Annex-B H.264 Constrained Baseline access units.
+/// Describes the active H.264 video encoder on the Host (displayed in Host UI & Guest Stats).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncoderInfo {
+    pub label: String,
+    pub is_hardware: bool,
+}
+
+impl EncoderInfo {
+    pub fn software() -> Self {
+        Self {
+            label: "CPU · OpenH264".to_owned(),
+            is_hardware: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HwBackend {
+    Nvenc,
+    Vaapi,
+    Amf,
+    Qsv,
+    MediaFoundation,
+    VideoToolbox,
+}
+
+#[derive(Debug, Clone)]
+struct DetectedHw {
+    backend: HwBackend,
+    info: EncoderInfo,
+}
+
+static DETECTED_HW: OnceLock<Option<DetectedHw>> = OnceLock::new();
+
+/// Probes the system once for a working hardware H.264 encoder via `ffmpeg` and returns
+/// the detected encoder info (falling back to `CPU · OpenH264`).
+pub fn detect_video_encoder() -> EncoderInfo {
+    match detect_hw_backend() {
+        Some(hw) => hw.info.clone(),
+        None => EncoderInfo::software(),
+    }
+}
+
+fn detect_hw_backend() -> Option<&'static DetectedHw> {
+    DETECTED_HW.get_or_init(probe_hw_backend).as_ref()
+}
+
+fn configure_hidden_cmd(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd;
+}
+
+fn query_nvidia_gpu_name() -> Option<String> {
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args(["--query-gpu=name", "--format=csv,noheader"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+fn probe_hw_backend() -> Option<DetectedHw> {
+    if std::env::var_os("ROMP_NETPLAY_DISABLE_HW").is_some() {
+        return None;
+    }
+    let candidates: &[HwBackend] = if cfg!(target_os = "linux") {
+        &[HwBackend::Nvenc, HwBackend::Vaapi, HwBackend::Qsv]
+    } else if cfg!(target_os = "windows") {
+        &[
+            HwBackend::Nvenc,
+            HwBackend::Amf,
+            HwBackend::Qsv,
+            HwBackend::MediaFoundation,
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[HwBackend::VideoToolbox]
+    } else {
+        &[]
+    };
+
+    for &backend in candidates {
+        if probe_single_backend(backend) {
+            let label = match backend {
+                HwBackend::Nvenc => match query_nvidia_gpu_name() {
+                    Some(gpu) => format!("GPU · NVENC ({gpu})"),
+                    None => "GPU · NVENC".to_owned(),
+                },
+                HwBackend::Vaapi => "GPU · VA-API".to_owned(),
+                HwBackend::Amf => "GPU · AMD AMF".to_owned(),
+                HwBackend::Qsv => "GPU · Intel QSV".to_owned(),
+                HwBackend::MediaFoundation => "GPU · MediaFoundation".to_owned(),
+                HwBackend::VideoToolbox => "GPU · VideoToolbox".to_owned(),
+            };
+            info!(encoder = %label, "Detected hardware H.264 encoder for Netplay");
+            return Some(DetectedHw {
+                backend,
+                info: EncoderInfo {
+                    label,
+                    is_hardware: true,
+                },
+            });
+        }
+    }
+    info!("No hardware H.264 encoder available; using CPU · OpenH264");
+    None
+}
+
+fn probe_single_backend(backend: HwBackend) -> bool {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error"]);
+    if backend == HwBackend::Vaapi {
+        cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
+    }
+    cmd.args([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=256x144:r=30:d=0.04",
+        "-frames:v",
+        "1",
+    ]);
+    append_backend_args(&mut cmd, backend, StreamQuality::Balanced);
+    cmd.args(["-f", "h264", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut cmd);
+    match cmd.output() {
+        Ok(out) => out.status.success() && out.stdout.len() > 8,
+        Err(_) => false,
+    }
+}
+
+fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQuality) {
+    let kbps = format!("{}k", quality.bitrate_bps() / 1000);
+    let buf = format!("{}k", (quality.bitrate_bps() / 2000).max(500));
+    match backend {
+        HwBackend::Nvenc => {
+            cmd.args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p1",
+                "-tune",
+                "ull",
+                "-rc",
+                "vbr",
+                "-b:v",
+                &kbps,
+                "-maxrate",
+                &kbps,
+                "-bufsize",
+                &buf,
+                "-zerolatency",
+                "1",
+                "-delay",
+                "0",
+                "-rc-lookahead",
+                "0",
+                "-aud",
+                "1",
+                "-profile:v",
+                "baseline",
+                "-bf",
+                "0",
+                "-g",
+                "30",
+                "-forced-idr",
+                "1",
+            ]);
+        }
+        HwBackend::Vaapi => {
+            cmd.args([
+                "-vf",
+                "format=nv12,hwupload",
+                "-c:v",
+                "h264_vaapi",
+                "-b:v",
+                &kbps,
+                "-maxrate",
+                &kbps,
+                "-bufsize",
+                &buf,
+                "-profile:v",
+                "constrained_baseline",
+                "-bf",
+                "0",
+                "-g",
+                "30",
+            ]);
+        }
+        HwBackend::Amf => {
+            cmd.args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "h264_amf",
+                "-usage",
+                "ultralowlatency",
+                "-rc",
+                "cbr",
+                "-b:v",
+                &kbps,
+                "-maxrate",
+                &kbps,
+                "-bufsize",
+                &buf,
+                "-profile:v",
+                "constrained_baseline",
+                "-bf",
+                "0",
+                "-g",
+                "30",
+            ]);
+        }
+        HwBackend::Qsv => {
+            cmd.args([
+                "-pix_fmt",
+                "nv12",
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-low_power",
+                "1",
+                "-b:v",
+                &kbps,
+                "-maxrate",
+                &kbps,
+                "-bufsize",
+                &buf,
+                "-profile:v",
+                "baseline",
+                "-bf",
+                "0",
+                "-g",
+                "30",
+            ]);
+        }
+        HwBackend::MediaFoundation => {
+            cmd.args([
+                "-pix_fmt",
+                "nv12",
+                "-c:v",
+                "h264_mf",
+                "-rate_control",
+                "cbr",
+                "-b:v",
+                &kbps,
+                "-profile:v",
+                "baseline",
+                "-g",
+                "30",
+            ]);
+        }
+        HwBackend::VideoToolbox => {
+            cmd.args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "h264_videotoolbox",
+                "-realtime",
+                "1",
+                "-allow_sw",
+                "0",
+                "-b:v",
+                &kbps,
+                "-maxrate",
+                &kbps,
+                "-bufsize",
+                &buf,
+                "-profile:v",
+                "baseline",
+                "-bf",
+                "0",
+                "-g",
+                "30",
+            ]);
+        }
+    }
+}
+
+struct FfmpegHwPipe {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: mpsc::Receiver<Bytes>,
+    frames_written: u64,
+}
+
+impl FfmpegHwPipe {
+    fn spawn(
+        backend: HwBackend,
+        width: usize,
+        height: usize,
+        quality: StreamQuality,
+    ) -> Result<Self> {
+        let size = format!("{width}x{height}");
+        let fps = format!("{}", quality.max_fps() as u32);
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-hide_banner", "-loglevel", "error"]);
+        if backend == HwBackend::Vaapi {
+            cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
+        }
+        cmd.args([
+            "-fflags",
+            "nobuffer",
+            "-flags",
+            "low_delay",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &size,
+            "-r",
+            &fps,
+            "-i",
+            "pipe:0",
+        ]);
+        append_backend_args(&mut cmd, backend, quality);
+        if backend != HwBackend::Nvenc {
+            cmd.args(["-bsf:v", "h264_metadata=aud=insert"]);
+        }
+        cmd.args([
+            "-avioflags",
+            "direct",
+            "-flush_packets",
+            "1",
+            "-f",
+            "h264",
+            "pipe:1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        configure_hidden_cmd(&mut cmd);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Error::Protocol(format!("spawn ffmpeg hw encoder: {e}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Protocol("ffmpeg stdin unavailable".into()))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Protocol("ffmpeg stdout unavailable".into()))?;
+
+        // Unbounded channel so the stdout reader NEVER blocks (preventing any stdin/stdout pipe deadlock).
+        let (tx, rx) = mpsc::channel::<Bytes>();
+        std::thread::Builder::new()
+            .name("romp-netplay-hw-read".into())
+            .spawn(move || {
+                let mut buf = [0u8; 65536];
+                let mut acc = Vec::<u8>::with_capacity(131072);
+                while let Ok(n) = stdout.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    acc.extend_from_slice(&buf[..n]);
+                    // Each frame begins with an Access Unit Delimiter (00 00 00 01 09).
+                    // Emit every complete AU delimited by the start of the next AU,
+                    // stripping AUD (9), SEI (6), and Filler (12) so WebRTC receives
+                    // pure SPS/PPS/IDR/P-slice NAL units identical to OpenH264.
+                    while let Some(next_au) = find_next_aud(&acc, 1) {
+                        let cleaned = strip_non_video_nals(&acc[..next_au]);
+                        acc.drain(..next_au);
+                        if !cleaned.is_empty() && tx.send(Bytes::from(cleaned)).is_err() {
+                            return;
+                        }
+                    }
+                }
+                if !acc.is_empty() {
+                    let cleaned = strip_non_video_nals(&acc);
+                    if !cleaned.is_empty() {
+                        let _ = tx.send(Bytes::from(cleaned));
+                    }
+                }
+            })
+            .ok();
+
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            rx,
+            frames_written: 0,
+        })
+    }
+
+    fn encode_rgba(&mut self, rgba: &[u8], out: &mut Vec<Bytes>) -> Result<()> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(Error::Protocol("ffmpeg stdin closed".into()));
+        };
+        stdin
+            .write_all(rgba)
+            .and_then(|()| stdin.flush())
+            .map_err(|e| Error::Protocol(format!("ffmpeg write frame: {e}")))?;
+        self.frames_written += 1;
+
+        // Wait briefly for the next encoded AU, then drain ALL ready AUs in order
+        // (never dropping intermediate P-frames).
+        let wait = if self.frames_written <= 4 {
+            Duration::from_millis(8)
+        } else {
+            Duration::from_millis(4)
+        };
+        match self.rx.recv_timeout(wait) {
+            Ok(au) => {
+                out.push(au);
+                while let Ok(more) = self.rx.try_recv() {
+                    out.push(more);
+                }
+                Ok(())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(Error::Protocol("ffmpeg hw encoder exited".into()))
+            }
+        }
+    }
+}
+
+impl Drop for FfmpegHwPipe {
+    fn drop(&mut self) {
+        self.stdin.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Finds the byte offset of the next H.264 Access Unit Delimiter (`00 00 00 01 09` or `00 00 01 09`)
+/// starting at `from`.
+fn find_next_aud(data: &[u8], from: usize) -> Option<usize> {
+    if data.len() < from + 4 {
+        return None;
+    }
+    let mut i = from;
+    while i + 3 < data.len() {
+        if data[i] == 0 && data[i + 1] == 0 {
+            if i + 4 < data.len()
+                && data[i + 2] == 0
+                && data[i + 3] == 1
+                && (data[i + 4] & 0x1F) == 9
+            {
+                return Some(i);
+            }
+            if data[i + 2] == 1 && (data[i + 3] & 0x1F) == 9 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Keeps only essential H.264 NAL units (`SPS=7`, `PPS=8`, `IDR=5`, `Slice=1`) from an Annex-B
+/// access unit, stripping `AUD=9`, `SEI=6`, and `Filler=12` that some WebRTC RTP depacketizers
+/// mishandle or waste bandwidth on.
+fn strip_non_video_nals(au: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(au.len());
+    let mut starts: Vec<(usize, usize)> = Vec::with_capacity(8);
+    let mut i = 0;
+    while i + 3 < au.len() {
+        if au[i] == 0 && au[i + 1] == 0 {
+            if i + 4 < au.len() && au[i + 2] == 0 && au[i + 3] == 1 {
+                starts.push((i, 4));
+                i += 4;
+                continue;
+            }
+            if au[i + 2] == 1 {
+                starts.push((i, 3));
+                i += 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    for (idx, &(pos, sc_len)) in starts.iter().enumerate() {
+        let end = starts.get(idx + 1).map(|&(p, _)| p).unwrap_or(au.len());
+        let nal_start = pos + sc_len;
+        if nal_start >= end {
+            continue;
+        }
+        let nal_type = au[nal_start] & 0x1F;
+        if matches!(nal_type, 1 | 5 | 7 | 8) {
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(&au[nal_start..end]);
+        }
+    }
+    out
+}
+
+/// Encodes RGBA8888 game frames into Annex-B H.264 Constrained Baseline access units,
+/// automatically preferring a GPU hardware encoder (`ffmpeg`) with seamless OpenH264 CPU fallback.
 pub struct VideoEncoder {
+    hw: Option<FfmpegHwPipe>,
+    hw_failed: bool,
     encoder: Option<Encoder>,
     quality: StreamQuality,
     width: usize,
     height: usize,
     yuv: YUVBuffer,
     scaled_rgba: Vec<u8>,
+    active_info: EncoderInfo,
 }
 
 impl Default for VideoEncoder {
@@ -93,48 +612,106 @@ impl VideoEncoder {
     }
 
     pub fn with_quality(quality: StreamQuality) -> Self {
+        let active_info = detect_video_encoder();
         Self {
+            hw: None,
+            hw_failed: !active_info.is_hardware,
             encoder: None,
             quality,
             width: 0,
             height: 0,
             yuv: YUVBuffer::new(0, 0),
             scaled_rgba: Vec::new(),
+            active_info,
         }
+    }
+
+    pub fn active_encoder_info(&self) -> EncoderInfo {
+        self.active_info.clone()
     }
 
     pub fn quality(&self) -> StreamQuality {
         self.quality
     }
 
-    /// Updates streaming quality live; re-initializes OpenH264 on the next frame with fresh SPS/PPS.
+    /// Updates streaming quality live; re-initializes the active encoder on the next frame.
     pub fn set_quality(&mut self, quality: StreamQuality) {
         if self.quality != quality {
             self.quality = quality;
+            self.hw = None;
             self.encoder = None;
         }
     }
 
-    /// Encodes one RGBA8888 frame. Automatically corrects pixel aspect ratio (matching the
-    /// core's display `aspect` so EmulatorJS's `drawVideoToCanvas` never crops the frame),
-    /// upscales small retro frames for sharper 4:2:0 chroma, caps at 720p, and re-initializes
-    /// OpenH264 if output dimensions change.
-    pub fn encode_rgba(
+    /// Encodes one RGBA8888 frame and appends all newly available Annex-B H.264 access units
+    /// to `out` (in strict decode order, never dropping intermediate P-frames).
+    pub fn encode_rgba_batch(
         &mut self,
         src_w: u32,
         src_h: u32,
         aspect: f32,
         rgba: &[u8],
         force_keyframe: bool,
-    ) -> Result<Option<Bytes>> {
+        out: &mut Vec<Bytes>,
+    ) -> Result<()> {
         let src_w = src_w as usize;
         let src_h = src_h as usize;
         if src_w < 16 || src_h < 16 || rgba.len() < src_w * src_h * 4 {
-            return Ok(None);
+            return Ok(());
         }
 
         let (max_w, max_h) = self.quality.max_dimensions();
         let (dst_w, dst_h) = target_dimensions(src_w, src_h, aspect, max_w, max_h);
+
+        let frame_rgba: &[u8] = if dst_w == src_w && dst_h == src_h {
+            &rgba[..dst_w * dst_h * 4]
+        } else {
+            resize_rgba_nearest(rgba, src_w, src_h, &mut self.scaled_rgba, dst_w, dst_h);
+            &self.scaled_rgba
+        };
+
+        // Try GPU hardware encoder first (if available and healthy).
+        if !self.hw_failed {
+            if let Some(detected) = detect_hw_backend() {
+                if dst_w != self.width || dst_h != self.height || self.hw.is_none() {
+                    self.hw = None;
+                    match FfmpegHwPipe::spawn(detected.backend, dst_w, dst_h, self.quality) {
+                        Ok(pipe) => {
+                            info!(
+                                encoder = %detected.info.label,
+                                dst_w,
+                                dst_h,
+                                "Netplay GPU H.264 encoder initialized"
+                            );
+                            self.hw = Some(pipe);
+                            self.width = dst_w;
+                            self.height = dst_h;
+                            self.active_info = detected.info.clone();
+                        }
+                        Err(err) => {
+                            warn!("GPU H.264 encoder failed to start ({err}); falling back to CPU · OpenH264");
+                            self.hw_failed = true;
+                            self.active_info = EncoderInfo::software();
+                        }
+                    }
+                }
+                if let Some(pipe) = self.hw.as_mut() {
+                    match pipe.encode_rgba(frame_rgba, out) {
+                        Ok(()) => return Ok(()),
+                        Err(err) => {
+                            warn!(
+                                "GPU H.264 encoder error ({err}); falling back to CPU · OpenH264"
+                            );
+                            self.hw = None;
+                            self.hw_failed = true;
+                            self.active_info = EncoderInfo::software();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Software fallback: OpenH264 (CPU).
         if dst_w != self.width || dst_h != self.height || self.encoder.is_none() {
             let config = EncoderConfig::new()
                 .bitrate(BitRate::from_bps(self.quality.bitrate_bps()))
@@ -154,22 +731,17 @@ impl VideoEncoder {
                 core_aspect = aspect,
                 dst_w,
                 dst_h,
-                "Netplay H.264 encoder initialized"
+                "Netplay CPU H.264 encoder (OpenH264) initialized"
             );
             self.encoder = Some(encoder);
             self.width = dst_w;
             self.height = dst_h;
             self.yuv = YUVBuffer::new(dst_w, dst_h);
+            self.active_info = EncoderInfo::software();
         }
 
-        if dst_w == src_w && dst_h == src_h {
-            let src = RgbaSliceU8::new(&rgba[..dst_w * dst_h * 4], (dst_w, dst_h));
-            self.yuv.read_rgba8(src);
-        } else {
-            resize_rgba_nearest(rgba, src_w, src_h, &mut self.scaled_rgba, dst_w, dst_h);
-            let src = RgbaSliceU8::new(&self.scaled_rgba, (dst_w, dst_h));
-            self.yuv.read_rgba8(src);
-        }
+        let src = RgbaSliceU8::new(frame_rgba, (dst_w, dst_h));
+        self.yuv.read_rgba8(src);
 
         let encoder = self.encoder.as_mut().expect("encoder initialized above");
         if force_keyframe {
@@ -179,11 +751,24 @@ impl VideoEncoder {
             .encode(&self.yuv)
             .map_err(|e| Error::Protocol(format!("encode H.264 frame: {e}")))?;
         let data = bitstream.to_vec();
-        if data.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(Bytes::from(data)))
+        if !data.is_empty() {
+            out.push(Bytes::from(data));
         }
+        Ok(())
+    }
+
+    /// Convenience single-frame wrapper (used in unit tests).
+    pub fn encode_rgba(
+        &mut self,
+        src_w: u32,
+        src_h: u32,
+        aspect: f32,
+        rgba: &[u8],
+        force_keyframe: bool,
+    ) -> Result<Option<Bytes>> {
+        let mut out = Vec::with_capacity(2);
+        self.encode_rgba_batch(src_w, src_h, aspect, rgba, force_keyframe, &mut out)?;
+        Ok(out.into_iter().next())
     }
 }
 

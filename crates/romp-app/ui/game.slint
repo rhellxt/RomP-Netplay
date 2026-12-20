@@ -764,6 +764,9 @@ export component GameWindow inherits Window {
     in property <[string]> netplay-chat;
     in property <[string]> netplay-chat-toasts;
     in-out property <string> netplay-chat-input;
+    in-out property <bool> netplay-show-stats: false;
+    in property <string> netplay-stats-text;
+    in property <string> netplay-encoder-label;
     callback open-netplay();
     callback close-netplay();
     callback start-netplay-host(string, int, int, string);
@@ -1080,13 +1083,30 @@ export component GameWindow inherits Window {
             if !achievement-column.top && root.toast-title != "": AchievementToast { title: root.toast-title; detail: root.toast-detail; badge: root.toast-badge; has-badge: root.toast-has-badge; }
         }
 
-        if root.netplay-hosting && !root.menu-open && !root.netplay-open && root.netplay-chat-toasts.length > 0: VerticalLayout {
+        if root.netplay-hosting && !root.menu-open && !root.netplay-open && ((root.netplay-show-stats && root.netplay-stats-text != "") || root.netplay-chat-toasts.length > 0): VerticalLayout {
             x: 16px;
             y: 16px;
-            width: min(parent.width - 32px, 360px);
+            width: min(parent.width - 32px, 460px);
             height: self.preferred-height;
             spacing: 6px;
             alignment: start;
+            if root.netplay-show-stats && root.netplay-stats-text != "": Rectangle {
+                height: np-stats-txt.preferred-height + 12px;
+                border-radius: 8px;
+                background: Theme.scrim-strong;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                np-stats-txt := Text {
+                    x: 10px;
+                    y: 6px;
+                    width: parent.width - 20px;
+                    horizontal-alignment: Locale.start;
+                    text: root.netplay-stats-text;
+                    color: Theme.text-strong;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
             for line in root.netplay-chat-toasts: Rectangle {
                 height: np-toast-txt.preferred-height + 12px;
                 border-radius: 8px;
@@ -1269,6 +1289,13 @@ export component GameWindow inherits Window {
                 if root.netplay-hosting: VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 8px;
+                    if root.netplay-encoder-label != "": Text {
+                        horizontal-alignment: Locale.start;
+                        text: @tr("Encoder") + ": " + root.netplay-encoder-label;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
                     Text { horizontal-alignment: Locale.start; text: @tr("Players in room:"); font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }
                     for player[i] in root.netplay-players: Text {
                         horizontal-alignment: Locale.start;
@@ -1343,6 +1370,10 @@ export component GameWindow inherits Window {
                     }
                     Row {
                         spacing: 8px;
+                        Button {
+                            text: root.netplay-show-stats ? @tr("Hide stats") : @tr("Show stats");
+                            clicked => { root.netplay-show-stats = !root.netplay-show-stats; }
+                        }
                         Button {
                             text: @tr("Stop Hosting");
                             clicked => { root.stop-netplay-host(); }

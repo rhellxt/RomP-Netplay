@@ -1615,6 +1615,9 @@ impl Game {
                 romp_netplay::HostEvent::PeerState { socket_id, state } => {
                     tracing::info!(peer = %socket_id, state = %state, "netplay peer state");
                 }
+                romp_netplay::HostEvent::EncoderChanged { label, .. } => {
+                    ui.set_netplay_encoder_label(label.into());
+                }
                 romp_netplay::HostEvent::Chat(chat) => {
                     let line = format!("{}: {}", chat.player_name, chat.message);
                     self.push_netplay_chat(line);
@@ -1871,6 +1874,8 @@ pub fn launch(
         let mut last_seq = 0;
         let mut shown = None;
         let mut frame_count: u32 = 0;
+        let mut stats_frames: u32 = 0;
+        let mut stats_window = std::time::Instant::now();
         let gamepads = opts.gamepads.clone();
         let players = opts.players.clone();
         let mappings = opts.mappings.clone();
@@ -1983,6 +1988,28 @@ pub fn launch(
                         }
                     }
                     frame_count = frame_count.wrapping_add(1);
+                    stats_frames = stats_frames.saturating_add(1);
+                    if stats_window.elapsed() >= Duration::from_secs(1) {
+                        let fps = stats_frames;
+                        stats_frames = 0;
+                        stats_window = std::time::Instant::now();
+                        if game.is_netplay_hosting() {
+                            let enc = ui.get_netplay_encoder_label().to_string();
+                            let players = ui.get_netplay_players().row_count().max(1);
+                            let stats = if enc.is_empty() {
+                                format!(
+                                    "Host  ·  {}×{}  ·  {} fps  ·  {} player(s)",
+                                    info.width, info.height, fps, players
+                                )
+                            } else {
+                                format!(
+                                    "Host  ·  {}×{}  ·  {} fps  ·  {} player(s)  ·  {}",
+                                    info.width, info.height, fps, players, enc
+                                )
+                            };
+                            ui.set_netplay_stats_text(stats.into());
+                        }
+                    }
                     if !frame_shown {
                         frame_shown = true;
                         first_frame();

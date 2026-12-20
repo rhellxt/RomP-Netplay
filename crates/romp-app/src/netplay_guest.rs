@@ -40,6 +40,7 @@ struct GuestState {
     player_name: String,
     player_slot: String,
     webrtc_state: String,
+    host_encoder: String,
     video_size: (u32, u32),
     fps_frames: u32,
     fps_window: Instant,
@@ -158,6 +159,7 @@ pub fn open_guest_session(
         player_name,
         player_slot: "P2".into(),
         webrtc_state: "connecting".into(),
+        host_encoder: String::new(),
         video_size: (0, 0),
         fps_frames: 0,
         fps_window: Instant::now(),
@@ -337,6 +339,9 @@ pub fn open_guest_session(
                         guard.webrtc_state = s.clone();
                         w.set_status_text(format!("WebRTC: {s}").into());
                     }
+                    GuestEvent::HostInfo { encoder, .. } => {
+                        guard.host_encoder = encoder;
+                    }
                     GuestEvent::Chat(chat) => {
                         let line: SharedString =
                             format!("{}: {}", chat.player_name, chat.message).into();
@@ -382,13 +387,21 @@ pub fn open_guest_session(
                 guard.fps_frames = 0;
                 guard.fps_window = Instant::now();
                 let (vw, vh) = guard.video_size;
+                let enc_suffix = if guard.host_encoder.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ·  Host: {}", guard.host_encoder)
+                };
                 let stats = if vw > 0 && vh > 0 {
                     format!(
-                        "{}  ·  {}×{}  ·  {} fps  ·  {}",
-                        guard.player_slot, vw, vh, guard.fps_value, guard.webrtc_state
+                        "{}  ·  {}×{}  ·  {} fps  ·  {}{}",
+                        guard.player_slot, vw, vh, guard.fps_value, guard.webrtc_state, enc_suffix
                     )
                 } else {
-                    format!("{}  ·  {}", guard.player_slot, guard.webrtc_state)
+                    format!(
+                        "{}  ·  {}{}",
+                        guard.player_slot, guard.webrtc_state, enc_suffix
+                    )
                 };
                 w.set_stats_text(stats.into());
             }

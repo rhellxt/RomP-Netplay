@@ -1270,6 +1270,10 @@ msgid "Start Hosting"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
+msgid "Encoder"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
 msgid "Players in room:"
 msgstr ""
 
@@ -1291,6 +1295,14 @@ msgstr ""
 #: crates/romp-app/ui/game.slint
 #: crates/romp-app/ui/game.slint
 msgid "Send"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint crates/romp-app/ui/netplay_guest.slint
+msgid "Hide stats"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint crates/romp-app/ui/netplay_guest.slint
+msgid "Show stats"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
@@ -1317,14 +1329,6 @@ msgstr ""
 
 #: crates/romp-app/ui/netplay_guest.slint
 msgid "Mute"
-msgstr ""
-
-#: crates/romp-app/ui/netplay_guest.slint
-msgid "Hide stats"
-msgstr ""
-
-#: crates/romp-app/ui/netplay_guest.slint
-msgid "Show stats"
 msgstr ""
 
 #: crates/romp-app/ui/netplay_guest.slint

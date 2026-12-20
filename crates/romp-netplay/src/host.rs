@@ -10,7 +10,7 @@
 
 use crate::error::{Error, Result};
 use crate::input::{DataChannelMessage, RemotePadTracker};
-use crate::media::{AudioEncoder, StreamQuality, VideoEncoder};
+use crate::media::{detect_video_encoder, AudioEncoder, EncoderInfo, StreamQuality, VideoEncoder};
 use crate::new_uuid_v4;
 use crate::protocol::{
     ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster,
@@ -87,6 +87,10 @@ pub enum HostEvent {
     PeerState {
         socket_id: String,
         state: String,
+    },
+    EncoderChanged {
+        label: String,
+        hw: bool,
     },
     Chat(ChatMessage),
     Error(String),
@@ -202,6 +206,14 @@ impl NetplayHost {
 
         audio_reader.set_active(true);
 
+        let initial_enc = detect_video_encoder();
+        let encoder_info = Arc::new(Mutex::new(initial_enc.clone()));
+        let on_event: Arc<dyn Fn(HostEvent) + Send + Sync> = Arc::new(on_event);
+        on_event(HostEvent::EncoderChanged {
+            label: initial_enc.label,
+            hw: initial_enc.is_hardware,
+        });
+
         // Video encoder thread (latest-frame-wins, never blocks the game loop).
         let video_thread = {
             let stop = Arc::clone(&stop_flag);
@@ -211,10 +223,14 @@ impl NetplayHost {
             let track = Arc::clone(&video_track);
             let rt_handle = rt.clone();
             let qual = Arc::clone(&quality);
+            let enc_info = Arc::clone(&encoder_info);
+            let ev_cb = Arc::clone(&on_event);
             std::thread::Builder::new()
                 .name("romp-netplay-video".into())
                 .spawn(move || {
-                    video_encode_loop(stop, slot, kf, peers, track, rt_handle, qual);
+                    video_encode_loop(
+                        stop, slot, kf, peers, track, rt_handle, qual, enc_info, ev_cb,
+                    );
                 })
                 .ok()
         };
@@ -234,11 +250,11 @@ impl NetplayHost {
                 .ok()
         };
 
-        let on_event: Arc<dyn Fn(HostEvent) + Send + Sync> = Arc::new(on_event);
         let task_stop = Arc::clone(&stop_flag);
         let task_kf = Arc::clone(&keyframe_flag);
         let task_peers = Arc::clone(&has_peers);
         let task_audio = Arc::clone(&audio_reader);
+        let task_enc_info = Arc::clone(&encoder_info);
         rt.spawn(async move {
             if let Err(err) = run_host(
                 config,
@@ -246,6 +262,7 @@ impl NetplayHost {
                 audio_track,
                 task_kf,
                 task_peers,
+                task_enc_info,
                 chat_rx,
                 shutdown_rx,
                 Arc::clone(&on_event),
@@ -302,12 +319,10 @@ impl NetplayHost {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(t) = self.video_thread.take() {
-            let _ = t.join();
-        }
-        if let Some(t) = self.audio_thread.take() {
-            let _ = t.join();
-        }
+        // Detach encoder threads on stop so shutting down an external HW encoder pipe
+        // can never block the UI thread; both threads observe `stop_flag` and exit cleanly.
+        self.video_thread.take();
+        self.audio_thread.take();
     }
 }
 
@@ -325,6 +340,7 @@ fn quality_to_u8(q: StreamQuality) -> u8 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn video_encode_loop(
     stop: Arc<AtomicBool>,
     slot: Arc<VideoSlot>,
@@ -333,10 +349,13 @@ fn video_encode_loop(
     track: Arc<TrackLocalStaticSample>,
     rt: tokio::runtime::Handle,
     quality_atomic: Arc<AtomicU8>,
+    encoder_info: Arc<Mutex<EncoderInfo>>,
+    on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) {
     let mut current_quality =
         StreamQuality::from_index(i32::from(quality_atomic.load(Ordering::Relaxed)));
     let mut encoder = VideoEncoder::with_quality(current_quality);
+    let mut last_info = encoder.active_encoder_info();
     let mut last_sent = Instant::now();
     let mut min_interval = current_quality.min_frame_interval();
 
@@ -364,24 +383,39 @@ fn video_encode_loop(
         let duration = elapsed.clamp(Duration::from_millis(16), Duration::from_millis(100));
         last_sent = now;
 
-        match encoder.encode_rgba(
+        let mut encoded_batch = Vec::with_capacity(4);
+        let res = encoder.encode_rgba_batch(
             frame.width,
             frame.height,
             frame.aspect,
             &frame.rgba,
             force_kf,
-        ) {
-            Ok(Some(data)) => {
-                let sample = Sample {
-                    data,
-                    duration,
-                    ..Default::default()
-                };
-                if let Err(err) = rt.block_on(track.write_sample(&sample)) {
-                    debug!("video write_sample error: {err}");
+            &mut encoded_batch,
+        );
+        let active_now = encoder.active_encoder_info();
+        if active_now != last_info {
+            last_info = active_now.clone();
+            *encoder_info.lock().expect("encoder_info lock") = active_now.clone();
+            on_event(HostEvent::EncoderChanged {
+                label: active_now.label,
+                hw: active_now.is_hardware,
+            });
+        }
+        match res {
+            Ok(()) => {
+                let count = encoded_batch.len().max(1) as u32;
+                let per_frame = (duration / count).max(Duration::from_millis(8));
+                for data in encoded_batch {
+                    let sample = Sample {
+                        data,
+                        duration: per_frame,
+                        ..Default::default()
+                    };
+                    if let Err(err) = rt.block_on(track.write_sample(&sample)) {
+                        debug!("video write_sample error: {err}");
+                    }
                 }
             }
-            Ok(None) => {}
             Err(err) => {
                 warn!("H.264 encode error: {err}");
             }
@@ -450,6 +484,7 @@ async fn run_host(
     audio_track: Arc<TrackLocalStaticSample>,
     keyframe_flag: Arc<AtomicBool>,
     has_peers: Arc<AtomicBool>,
+    encoder_info: Arc<Mutex<EncoderInfo>>,
     mut chat_rx: mpsc::UnboundedReceiver<String>,
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
@@ -522,6 +557,7 @@ async fn run_host(
                             &audio_track,
                             &keyframe_flag,
                             &has_peers,
+                            &encoder_info,
                             &tracker,
                             &mut peers,
                             &on_event,
@@ -540,6 +576,7 @@ async fn run_host(
                             &audio_track,
                             &keyframe_flag,
                             &has_peers,
+                            &encoder_info,
                             &tracker,
                             &mut peers,
                             &on_event,
@@ -592,6 +629,7 @@ async fn handle_users_updated(
     audio_track: &Arc<TrackLocalStaticSample>,
     keyframe_flag: &Arc<AtomicBool>,
     has_peers: &Arc<AtomicBool>,
+    encoder_info: &Arc<Mutex<EncoderInfo>>,
     tracker: &Arc<Mutex<RemotePadTracker>>,
     peers: &mut HashMap<String, PeerEntry>,
     on_event: &Arc<dyn Fn(HostEvent) + Send + Sync>,
@@ -626,6 +664,7 @@ async fn handle_users_updated(
             Arc::clone(video_track),
             Arc::clone(audio_track),
             Arc::clone(keyframe_flag),
+            Arc::clone(encoder_info),
             Arc::clone(tracker),
             Arc::clone(on_event),
         )
@@ -682,6 +721,7 @@ async fn handle_incoming_signal(
     audio_track: &Arc<TrackLocalStaticSample>,
     keyframe_flag: &Arc<AtomicBool>,
     has_peers: &Arc<AtomicBool>,
+    encoder_info: &Arc<Mutex<EncoderInfo>>,
     tracker: &Arc<Mutex<RemotePadTracker>>,
     peers: &mut HashMap<String, PeerEntry>,
     on_event: &Arc<dyn Fn(HostEvent) + Send + Sync>,
@@ -703,6 +743,7 @@ async fn handle_incoming_signal(
             Arc::clone(video_track),
             Arc::clone(audio_track),
             Arc::clone(keyframe_flag),
+            Arc::clone(encoder_info),
             Arc::clone(tracker),
             Arc::clone(on_event),
         )
@@ -769,6 +810,7 @@ async fn create_peer_and_offer(
     video_track: Arc<TrackLocalStaticSample>,
     audio_track: Arc<TrackLocalStaticSample>,
     keyframe_flag: Arc<AtomicBool>,
+    encoder_info: Arc<Mutex<EncoderInfo>>,
     tracker: Arc<Mutex<RemotePadTracker>>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> Result<PeerEntry> {
@@ -828,6 +870,25 @@ async fn create_peer_and_offer(
         )
         .await
         .map_err(|e| Error::Protocol(format!("create inputs datachannel: {e}")))?;
+
+    // Send host encoder info (GPU vs CPU) once the DataChannel opens.
+    {
+        let dc_open = Arc::clone(&dc);
+        let enc_info = Arc::clone(&encoder_info);
+        dc.on_open(Box::new(move || {
+            let dc_open = Arc::clone(&dc_open);
+            let info = enc_info.lock().expect("encoder_info lock").clone();
+            Box::pin(async move {
+                let payload = serde_json::json!({
+                    "type": "host-info",
+                    "encoder": info.label,
+                    "hw": info.is_hardware,
+                })
+                .to_string();
+                let _ = dc_open.send_text(payload).await;
+            })
+        }));
+    }
 
     {
         let tracker = Arc::clone(&tracker);
