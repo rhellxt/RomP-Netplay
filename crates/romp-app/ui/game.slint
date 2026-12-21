@@ -767,12 +767,16 @@ export component GameWindow inherits Window {
     in-out property <bool> netplay-show-stats: false;
     in property <string> netplay-stats-text;
     in property <string> netplay-encoder-label;
+    in property <bool> netplay-ffmpeg-missing;
+    in property <bool> netplay-ffmpeg-installing;
+    in property <string> netplay-ffmpeg-note;
     callback open-netplay();
     callback close-netplay();
     callback start-netplay-host(string, int, int, string);
     callback stop-netplay-host();
     callback set-netplay-quality(int);
     callback send-netplay-chat(string);
+    callback install-netplay-ffmpeg();
     callback key-event(string, bool, bool, KeyboardModifiers) -> bool;
     callback pointer(float, float, bool);
     callback focus-lost();
@@ -1268,6 +1272,33 @@ export component GameWindow inherits Window {
                     }
                     Text { horizontal-alignment: Locale.start; text: @tr("Room password (optional)"); font-size: Theme.font-small; color: Theme.text-secondary; }
                     LineEdit { text <=> root.netplay-room-password; input-type: password; placeholder-text: @tr("Leave empty for public room"); }
+                    if root.netplay-ffmpeg-missing || root.netplay-ffmpeg-note != "": Rectangle {
+                        height: host-ff-box.preferred-height;
+                        border-radius: Theme.radius-small;
+                        background: Theme.surface-muted;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        host-ff-box := HorizontalLayout {
+                            padding: 8px;
+                            spacing: 8px;
+                            Text {
+                                horizontal-alignment: Locale.start;
+                                text: root.netplay-ffmpeg-note != ""
+                                    ? root.netplay-ffmpeg-note
+                                    : @tr("FFmpeg not found (CPU mode). Download FFmpeg for GPU encoding.");
+                                font-size: Theme.font-caption;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.netplay-ffmpeg-missing: Button {
+                                text: root.netplay-ffmpeg-installing ? @tr("Downloading…") : @tr("Download FFmpeg");
+                                enabled: !root.netplay-ffmpeg-installing;
+                                clicked => { root.install-netplay-ffmpeg(); }
+                            }
+                        }
+                    }
                     Row {
                         padding-top: 6px;
                         spacing: 8px;

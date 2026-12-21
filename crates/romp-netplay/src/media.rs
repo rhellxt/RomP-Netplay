@@ -12,9 +12,11 @@ use openh264::encoder::{
 use openh264::formats::{RgbaSliceU8, YUVBuffer, YUVSource};
 use openh264::OpenH264API;
 use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
+use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -108,19 +110,66 @@ struct DetectedHw {
     info: EncoderInfo,
 }
 
-static DETECTED_HW: OnceLock<Option<DetectedHw>> = OnceLock::new();
+static FFMPEG_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static DETECTED_HW: Mutex<Option<Option<DetectedHw>>> = Mutex::new(None);
+
+/// Registers an explicit `ffmpeg` executable path (e.g. RomP's downloaded `tools/ffmpeg.exe`)
+/// and clears any cached hardware probe result so the next detection uses it.
+pub fn set_ffmpeg_path(path: Option<PathBuf>) {
+    *FFMPEG_OVERRIDE.lock().expect("ffmpeg path lock") = path;
+    *DETECTED_HW.lock().expect("detected hw lock") = None;
+}
+
+/// Resolves the `ffmpeg` binary to run: explicit override -> beside current_exe -> `"ffmpeg"` in PATH.
+fn resolve_ffmpeg_program() -> OsString {
+    if let Some(p) = FFMPEG_OVERRIDE.lock().expect("ffmpeg path lock").clone() {
+        if p.is_file() {
+            return p.into_os_string();
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let sibling = exe.with_file_name(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        if sibling.is_file() {
+            return sibling.into_os_string();
+        }
+    }
+    OsString::from("ffmpeg")
+}
+
+/// Returns `true` if `ffmpeg` can be executed (from RomP's tools folder, beside the binary, or PATH).
+pub fn is_ffmpeg_available() -> bool {
+    let mut cmd = Command::new(resolve_ffmpeg_program());
+    cmd.arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    configure_hidden_cmd(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Clears any cached probe result and immediately re-probes for a hardware H.264 encoder.
+pub fn refresh_video_encoder() -> EncoderInfo {
+    *DETECTED_HW.lock().expect("detected hw lock") = None;
+    detect_video_encoder()
+}
 
 /// Probes the system once for a working hardware H.264 encoder via `ffmpeg` and returns
 /// the detected encoder info (falling back to `CPU · OpenH264`).
 pub fn detect_video_encoder() -> EncoderInfo {
     match detect_hw_backend() {
-        Some(hw) => hw.info.clone(),
+        Some(hw) => hw.info,
         None => EncoderInfo::software(),
     }
 }
 
-fn detect_hw_backend() -> Option<&'static DetectedHw> {
-    DETECTED_HW.get_or_init(probe_hw_backend).as_ref()
+fn detect_hw_backend() -> Option<DetectedHw> {
+    let mut guard = DETECTED_HW.lock().expect("detected hw lock");
+    if let Some(cached) = guard.as_ref() {
+        return cached.clone();
+    }
+    let probed = probe_hw_backend();
+    *guard = Some(probed.clone());
+    probed
 }
 
 fn configure_hidden_cmd(cmd: &mut Command) {
@@ -199,7 +248,7 @@ fn probe_hw_backend() -> Option<DetectedHw> {
 }
 
 fn probe_single_backend(backend: HwBackend) -> bool {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(resolve_ffmpeg_program());
     cmd.args(["-hide_banner", "-loglevel", "error"]);
     if backend == HwBackend::Vaapi {
         cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
@@ -391,7 +440,7 @@ impl FfmpegHwPipe {
     ) -> Result<Self> {
         let size = format!("{width}x{height}");
         let fps = format!("{}", quality.max_fps() as u32);
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(resolve_ffmpeg_program());
         cmd.args(["-hide_banner", "-loglevel", "error"]);
         if backend == HwBackend::Vaapi {
             cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);

@@ -20,6 +20,7 @@ mod dock;
 mod download;
 mod external;
 mod fetch;
+mod ffmpeg_install;
 mod gamepads;
 mod grid;
 mod i18n;
@@ -100,6 +101,7 @@ fn main() -> anyhow::Result<()> {
     // The old data folder only moves into a data folder that isn't there yet, so the log
     // folder inside it comes after.
     let adopted = paths::adopt_legacy_data(&paths::data_dir());
+    ffmpeg_install::init_downloaded_ffmpeg();
     let (log, log_error) = match logs::open(&paths::logs_dir()) {
         Ok(file) => (Some(file), None),
         Err(e) => (None, Some(e)),

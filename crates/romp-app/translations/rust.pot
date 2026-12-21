@@ -280,6 +280,10 @@ msgstr ""
 msgid "Enter a room name."
 msgstr ""
 
+#: crates/romp-app/src/app/game.rs crates/romp-app/src/play.rs
+msgid "Downloading FFmpeg for GPU encoding…"
+msgstr ""
+
 #: crates/romp-app/src/app/game.rs
 msgid "Netplay Lobby"
 msgstr ""

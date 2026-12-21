@@ -69,6 +69,7 @@ pub struct NetplayLaunch {
 }
 
 type NetplayAuthReady = Result<romp_netplay::HostConfig, String>;
+type FfmpegInstallDone = Result<romp_netplay::EncoderInfo, String>;
 
 pub struct GameOptions {
     pub core: PathBuf,
@@ -341,6 +342,10 @@ struct Game {
     netplay_auth: (
         std::sync::mpsc::Sender<NetplayAuthReady>,
         std::sync::mpsc::Receiver<NetplayAuthReady>,
+    ),
+    netplay_ffmpeg_done: (
+        std::sync::mpsc::Sender<FfmpegInstallDone>,
+        std::sync::mpsc::Receiver<FfmpegInstallDone>,
     ),
     netplay_remote_ports: RefCell<HashSet<u8>>,
     netplay_chat: Rc<VecModel<slint::SharedString>>,
@@ -1422,7 +1427,27 @@ impl Game {
         self.netplay_open.set(true);
         let ui = self.primary();
         ui.set_netplay_error("".into());
+        ui.set_netplay_ffmpeg_missing(crate::ffmpeg_install::can_offer_download());
         ui.set_netplay_open(true);
+    }
+
+    fn install_netplay_ffmpeg(&self) {
+        let Some(launch) = self.netplay_launch.as_ref() else {
+            return;
+        };
+        let ui = self.primary();
+        if ui.get_netplay_ffmpeg_installing() {
+            return;
+        }
+        ui.set_netplay_ffmpeg_installing(true);
+        ui.set_netplay_ffmpeg_note(tr!("Downloading FFmpeg for GPU encoding…").into());
+        ui.set_netplay_error("".into());
+        let tx = self.netplay_ffmpeg_done.0.clone();
+        launch.rt.spawn(async move {
+            let http = reqwest::Client::new();
+            let res = crate::ffmpeg_install::download_windows_ffmpeg(http).await;
+            let _ = tx.send(res);
+        });
     }
 
     fn close_netplay(&self) {
@@ -1535,6 +1560,20 @@ impl Game {
     }
 
     fn poll_netplay(&self) {
+        while let Ok(res) = self.netplay_ffmpeg_done.1.try_recv() {
+            let ui = self.primary();
+            ui.set_netplay_ffmpeg_installing(false);
+            match res {
+                Ok(info) => {
+                    ui.set_netplay_ffmpeg_missing(false);
+                    ui.set_netplay_ffmpeg_note(format!("FFmpeg ready · {}", info.label).into());
+                }
+                Err(err) => {
+                    ui.set_netplay_ffmpeg_note("".into());
+                    ui.set_netplay_error(err.into());
+                }
+            }
+        }
         {
             let mut toasts = self.netplay_chat_toasts.borrow_mut();
             let before = toasts.len();
@@ -1829,6 +1868,7 @@ pub fn launch(
             netplay_host: RefCell::new(None),
             netplay_events: std::sync::mpsc::channel(),
             netplay_auth: std::sync::mpsc::channel(),
+            netplay_ffmpeg_done: std::sync::mpsc::channel(),
             netplay_remote_ports: RefCell::default(),
             netplay_chat: Rc::new(VecModel::default()),
             netplay_chat_toasts: RefCell::default(),
@@ -2491,6 +2531,10 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     window.on_stop_netplay_host({
         let with = with.clone();
         move || with(&|g| g.stop_netplay_host())
+    });
+    window.on_install_netplay_ffmpeg({
+        let with = with.clone();
+        move || with(&|g| g.install_netplay_ffmpeg())
     });
     window.on_quit({
         let with = with.clone();

@@ -1081,6 +1081,18 @@ msgstr ""
 msgid "Leave empty for public room"
 msgstr ""
 
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "FFmpeg not found (CPU mode). Download FFmpeg for GPU encoding."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Downloading…"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Download FFmpeg"
+msgstr ""
+
 #: crates/romp-app/ui/app.slint
 msgid "Host & Play"
 msgstr ""

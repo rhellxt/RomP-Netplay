@@ -542,6 +542,7 @@ impl Controller {
                 );
             });
         });
+        ui.on_install_netplay_ffmpeg(|| with_controller(|c| c.install_netplay_ffmpeg()));
         ui.on_join_netplay_room(|index, room_pass| {
             if let Ok(index) = usize::try_from(index) {
                 with_controller(|c| {

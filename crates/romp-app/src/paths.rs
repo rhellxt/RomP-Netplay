@@ -55,6 +55,12 @@ pub fn covers_dir() -> PathBuf {
     data_dir().join("covers")
 }
 
+pub fn ffmpeg_exe() -> PathBuf {
+    data_dir()
+        .join("tools")
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Discs unpacked from a zip or .7z and kept for the next launch, one folder per game.
 pub fn unpacked_dir() -> PathBuf {
     data_dir().join("unpacked")

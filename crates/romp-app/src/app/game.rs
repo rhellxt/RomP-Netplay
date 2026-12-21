@@ -2022,9 +2022,43 @@ impl Controller {
         ui.set_netplay_host_tab(false);
         ui.set_netplay_host_room_name("".into());
         ui.set_netplay_host_password("".into());
+        ui.set_netplay_ffmpeg_missing(crate::ffmpeg_install::can_offer_download());
+        ui.set_netplay_ffmpeg_installing(false);
+        ui.set_netplay_ffmpeg_note("".into());
         ui.set_netplay_error("".into());
         ui.set_netplay_dialog_open(true);
         true
+    }
+
+    pub(super) fn install_netplay_ffmpeg(&self) {
+        if let Some(ui) = self.ui() {
+            if ui.get_netplay_ffmpeg_installing() {
+                return;
+            }
+            ui.set_netplay_ffmpeg_installing(true);
+            ui.set_netplay_ffmpeg_note(tr!("Downloading FFmpeg for GPU encoding…").into());
+            ui.set_netplay_error("".into());
+        }
+        let http = self.shared.http.clone();
+        self.shared.rt.spawn(async move {
+            let res = crate::ffmpeg_install::download_windows_ffmpeg(http).await;
+            on_ui(move |c| {
+                let Some(ui) = c.ui() else {
+                    return;
+                };
+                ui.set_netplay_ffmpeg_installing(false);
+                match res {
+                    Ok(info) => {
+                        ui.set_netplay_ffmpeg_missing(false);
+                        ui.set_netplay_ffmpeg_note(format!("FFmpeg ready · {}", info.label).into());
+                    }
+                    Err(err) => {
+                        ui.set_netplay_ffmpeg_note("".into());
+                        ui.set_netplay_error(err.into());
+                    }
+                }
+            });
+        });
     }
 
     pub(super) fn host_netplay_and_play(

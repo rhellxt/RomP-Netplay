@@ -3958,6 +3958,9 @@ export component AppWindow inherits Window {
     in-out property <int> netplay-host-max-players: 4;
     in-out property <int> netplay-host-quality: 1;
     in-out property <string> netplay-host-password;
+    in property <bool> netplay-ffmpeg-missing;
+    in property <bool> netplay-ffmpeg-installing;
+    in property <string> netplay-ffmpeg-note;
     in property <bool> netplay-loading;
     in property <string> netplay-status;
     in-out property <string> netplay-error;
@@ -3965,6 +3968,7 @@ export component AppWindow inherits Window {
     in-out property <string> netplay-room-password;
     callback open-netplay-lobby();
     callback host-netplay-and-play(string, int, int, string);
+    callback install-netplay-ffmpeg();
     callback open-netplay-rooms();
     callback refresh-netplay-rooms();
     callback join-netplay-room(int, string);
@@ -4536,6 +4540,33 @@ export component AppWindow inherits Window {
                         text <=> root.netplay-host-password;
                         input-type: password;
                         placeholder-text: @tr("Leave empty for public room");
+                    }
+
+                    if root.netplay-ffmpeg-missing || root.netplay-ffmpeg-note != "": Rectangle {
+                        height: ff-box.preferred-height;
+                        border-radius: Theme.radius-small;
+                        background: Theme.surface-muted;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        ff-box := HorizontalLayout {
+                            padding: 8px;
+                            spacing: 8px;
+                            Text {
+                                text: root.netplay-ffmpeg-note != ""
+                                    ? root.netplay-ffmpeg-note
+                                    : @tr("FFmpeg not found (CPU mode). Download FFmpeg for GPU encoding.");
+                                font-size: Theme.font-caption;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.netplay-ffmpeg-missing: Button {
+                                text: root.netplay-ffmpeg-installing ? @tr("Downloading…") : @tr("Download FFmpeg");
+                                enabled: !root.netplay-ffmpeg-installing;
+                                clicked => { root.install-netplay-ffmpeg(); }
+                            }
+                        }
                     }
 
                     HorizontalLayout {
