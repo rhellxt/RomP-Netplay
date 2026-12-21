@@ -59,7 +59,11 @@ This enables **crossplay between native RomP (Linux & Windows) and RomM's browse
 
 ## Prebuilt Binaries
 
-No prebuilt binaries or GitHub Releases are published yet while the Netplay implementation is in active development. This repository is currently focused on code, architecture, and documentation.
+> **Prototype Notice:** RomP Netplay is currently an **active prototype in testing and development**. Expect rapid changes and occasional rough edges.
+
+Prebuilt binaries for **Linux** (AppImage, `.deb`, `.rpm`, `.tar.gz`) and **Windows** (`.zip` with `.exe`) are available on the **[GitHub Releases](https://github.com/rhellxt/RomP-Netplay/releases)** page.
+
+- **Windows note:** Binaries are not code-signed yet — on first launch, click **More info → Run anyway** in SmartScreen. For GPU hardware encoding (`NVENC`/`AMF`/`QSV`/`MediaFoundation`), install `ffmpeg` (e.g. `winget install Gyan.FFmpeg`); otherwise RomP Netplay automatically falls back to `CPU · OpenH264`.
 
 ## Building from Source (Linux)
 

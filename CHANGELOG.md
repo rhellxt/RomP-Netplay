@@ -4,6 +4,20 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.25.0-netplay.19] - 2026-12-21
+
+> **Prototype / Early Testing Release:** RomP Netplay is an active fork of [RomP](https://github.com/RompEmu/RomP) focused on native WebRTC streaming Netplay integrated with [RomM](https://romm.app). Features and UI are still under active development and testing.
+
+### Added
+
+- **WebRTC Netplay Host & Guest Modes** (Linux & Windows) compatible with RomM 5.5.x and browser crossplay (EmulatorJS / WebRTC Lobby).
+- **Host & Play** directly from a game's page, plus a highlighted **Netplay** button and side-by-side **Room Chat** panel in the pause menu while hosting.
+- **Global Netplay Lobby** in the sidebar to browse and join open rooms without downloading the ROM.
+- **GPU Hardware H.264 Encoding** (`NVENC` / `VA-API` / `AMF` / `QSV` / `MediaFoundation` / `VideoToolbox` via `ffmpeg`) with automatic `OpenH264` CPU fallback.
+- **Host & Guest Stats HUD** displaying resolution, FPS, connection state, and the active Host GPU/CPU encoder.
+- **Live Stream Quality Switching** (`Low` / `Balanced` / `High`), independent Guest volume control, Room Chat with top-left floating toasts, and the **CRT Mattias** shader look.
+- **RomM Client Token Auth** (`rmm_...`) with companion patch [`scripts/patch_romm_netplay_token.py`](scripts/patch_romm_netplay_token.py) for stock RomM 5.5.x servers (also adds a browser Netplay Lobby button and zero-ROM WebRTC player; native support coming in `romm-arena`).
+
 ## [0.25.0] - 2026-12-20
 
 ### Added

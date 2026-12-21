@@ -2,7 +2,7 @@ CARGO_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -
 NETPLAY_VERSION := $(shell sed -n 's/^pub const NETPLAY_VERSION: &str = "\(.*\)";/\1/p' crates/romp-netplay/src/lib.rs | head -n 1)
 VERSION ?= $(CARGO_VERSION)
 RELEASE := $(VERSION:v%=%)
-APPIMAGE_TAG := $(if $(NETPLAY_VERSION),$(RELEASE)-$(NETPLAY_VERSION),$(RELEASE))
+APPIMAGE_TAG := $(if $(findstring $(NETPLAY_VERSION),$(RELEASE)),$(RELEASE),$(if $(NETPLAY_VERSION),$(RELEASE)-$(NETPLAY_VERSION),$(RELEASE)))
 ARCH := $(shell uname -m)
 
 DIST := dist
