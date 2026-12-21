@@ -28,6 +28,7 @@ pub struct GuestSession {
 
 struct GuestState {
     guest: NetplayGuest,
+    _awake: crate::awake::Awake,
     events: tokio::sync::mpsc::UnboundedReceiver<GuestEvent>,
     audio: Option<GuestAudioOutput>,
     audio_queue: GuestAudioQueue,
@@ -147,12 +148,13 @@ pub fn open_guest_session(
 
     let state = Rc::new(RefCell::new(GuestState {
         guest,
+        _awake: crate::awake::Awake::begin(),
         events,
         audio,
         audio_queue,
         audio_scratch: Vec::with_capacity(4096),
         muted: false,
-        volume: 100,
+        volume: 20,
         key_pad: PadState::default(),
         prev_menu_combo: false,
         closed: false,

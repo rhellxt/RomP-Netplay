@@ -595,7 +595,18 @@ impl Game {
         self.set_menu_focus(-1);
         self.primary().set_menu_open(open);
         self.focus_paused.set(false);
-        self.set_paused(open);
+        if self.is_netplay_hosting() {
+            // Keep emulation running for all Netplay players while Host uses the menu or chat,
+            // only releasing local held inputs so P1 does not get stuck moving while typing.
+            if open {
+                self.capture_mouse(false);
+                self.release_keys();
+                let released = self.controls.borrow_mut().release_all();
+                self.run_commands(released);
+            }
+        } else {
+            self.set_paused(open);
+        }
     }
 
     fn toggle_fullscreen(&self) {

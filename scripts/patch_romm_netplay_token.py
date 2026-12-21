@@ -709,7 +709,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
           </div>
           <div class="npp-controls">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;">
-              🔊 <input type="range" id="npp-vol" min="0" max="100" value="100" style="width:90px;">
+              🔊 <input type="range" id="npp-vol" min="0" max="100" value="20" style="width:90px;">
             </label>
             <button class="c015-np-btn" id="npp-touch-btn">📱 Touch</button>
             <button class="c015-np-btn" id="npp-ctrl-btn">🎮 Controls</button>
