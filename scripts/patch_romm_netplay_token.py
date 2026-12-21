@@ -523,21 +523,21 @@ NETPLAY_LOBBY_JS = r"""(() => {
     modal.innerHTML = `
       <div class="np-card">
         <div class="np-head">
-          <h3><span style="display:inline-flex;width:22px;height:22px;">${NETPLAY_ICON_SVG}</span> Salas Netplay Abertas</h3>
+          <h3><span style="display:inline-flex;width:22px;height:22px;">${NETPLAY_ICON_SVG}</span> Open Netplay Rooms</h3>
           <div style="display:flex;gap:8px;">
-            <button class="c015-np-btn" id="c015-np-refresh">Atualizar</button>
-            <button class="c015-np-btn" id="c015-np-close">Fechar</button>
+            <button class="c015-np-btn" id="c015-np-refresh">Refresh</button>
+            <button class="c015-np-btn" id="c015-np-close">Close</button>
           </div>
         </div>
         <div class="np-body" id="c015-np-list">
-          <div class="np-empty">Carregando salas abertas…</div>
+          <div class="np-empty">Loading open rooms…</div>
         </div>
         <form class="np-pw-box" id="c015-np-pw-box">
-          <div style="font-size:13px;color:#e2e8f0;font-weight:600;" id="c015-np-pw-label">🔒 Digite a senha da sala</div>
+          <div style="font-size:13px;color:#e2e8f0;font-weight:600;" id="c015-np-pw-label">🔒 Enter room password</div>
           <div class="np-pw-row">
-            <input type="password" id="c015-np-pass" placeholder="Senha da sala" autocomplete="off">
-            <button type="button" class="c015-np-btn" id="c015-np-pw-cancel">Cancelar</button>
-            <button type="submit" class="c015-np-btn primary">Entrar</button>
+            <input type="password" id="c015-np-pass" placeholder="Room password" autocomplete="off">
+            <button type="button" class="c015-np-btn" id="c015-np-pw-cancel">Cancel</button>
+            <button type="submit" class="c015-np-btn primary">Join</button>
           </div>
         </form>
       </div>
@@ -578,17 +578,17 @@ NETPLAY_LOBBY_JS = r"""(() => {
     const list = document.getElementById('c015-np-list');
     if (!list) return;
     if (!cachedRooms.length) {
-      list.innerHTML = `<div class="np-empty">Nenhuma sala Netplay aberta no momento.<br><span style="font-size:12px;opacity:.75;">Abra uma sala pelo RomP Netplay ou EmulatorJS e clique em Atualizar.</span></div>`;
+      list.innerHTML = `<div class="np-empty">No open Netplay rooms right now.<br><span style="font-size:12px;opacity:.75;">Abra uma sala pelo RomP Netplay ou EmulatorJS e clique em Refresh.</span></div>`;
       return;
     }
     list.innerHTML = cachedRooms.map((r, idx) => `
       <div class="np-room">
         <div style="min-width:0;">
           <div class="np-room-title">${r.has_password ? '🔒 ' : ''}${esc(r.rom_name)} · ${esc(r.room_name)}</div>
-          <div class="np-room-sub">Host: ${esc(r.host_name)} · ${r.current}/${r.max} jogadores${r.platform_name ? ' · ' + esc(r.platform_name) : ''}</div>
+          <div class="np-room-sub">Host: ${esc(r.host_name)} · ${r.current}/${r.max} players${r.platform_name ? ' · ' + esc(r.platform_name) : ''}</div>
         </div>
         <div class="np-actions">
-          <button class="c015-np-btn primary" data-np-join="${idx}">${r.has_password ? '🔒 Entrar' : 'Entrar'}</button>
+          <button class="c015-np-btn primary" data-np-join="${idx}">${r.has_password ? '🔒 Join' : 'Join'}</button>
         </div>
       </div>
     `).join('');
@@ -602,7 +602,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
           const pwBox = modal.querySelector('#c015-np-pw-box');
           const pwLabel = modal.querySelector('#c015-np-pw-label');
           const passEl = modal.querySelector('#c015-np-pass');
-          if (pwLabel) pwLabel.textContent = `🔒 Senha da sala "${room.room_name}"`;
+          if (pwLabel) pwLabel.textContent = `🔒 Room password "${room.room_name}"`;
           if (passEl) passEl.value = '';
           pwBox.classList.add('open');
           setTimeout(() => passEl?.focus(), 30);
@@ -676,7 +676,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = NAV_BTN_CLS;
-        btn.title = 'Salas Netplay Abertas (entrar direto por streaming)';
+        btn.title = 'Open Netplay Rooms (join directly via streaming)';
         btn.setAttribute('aria-label', 'Netplay');
         btn.innerHTML = NETPLAY_ICON_SVG + '<span>Netplay</span>';
         btn.addEventListener('click', (e) => {
@@ -705,18 +705,18 @@ NETPLAY_LOBBY_JS = r"""(() => {
         <div class="npp-bar">
           <div>
             <span class="npp-title" id="npp-title"></span>
-            <span class="npp-status" id="npp-status">Conectando…</span>
+            <span class="npp-status" id="npp-status">Connecting…</span>
           </div>
           <div class="npp-controls">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;">
               🔊 <input type="range" id="npp-vol" min="0" max="100" value="100" style="width:90px;">
             </label>
             <button class="c015-np-btn" id="npp-touch-btn">📱 Touch</button>
-            <button class="c015-np-btn" id="npp-ctrl-btn">🎮 Controles</button>
+            <button class="c015-np-btn" id="npp-ctrl-btn">🎮 Controls</button>
             <button class="c015-np-btn" id="npp-stats-btn">Stats</button>
             <button class="c015-np-btn" id="npp-chat-btn">Chat</button>
-            <button class="c015-np-btn" id="npp-fs-btn">Tela cheia</button>
-            <button class="c015-np-btn danger" id="npp-leave-btn">Sair da sala</button>
+            <button class="c015-np-btn" id="npp-fs-btn">Fullscreen</button>
+            <button class="c015-np-btn danger" id="npp-leave-btn">Leave Room</button>
           </div>
         </div>
         <div class="npp-stage" id="npp-stage">
@@ -750,10 +750,10 @@ NETPLAY_LOBBY_JS = r"""(() => {
           <div class="npp-ctrl-modal" id="npp-ctrl-modal">
             <div class="npp-ctrl-card">
               <div class="npp-ctrl-head">
-                <strong style="font-size:15px;">🎮 Configurar Controles (Teclado e Gamepad)</strong>
+                <strong style="font-size:15px;">🎮 Configure Controls (Keyboard & Gamepad)</strong>
                 <div style="display:flex;gap:8px;">
-                  <button class="c015-np-btn" id="npp-ctrl-reset" style="padding:5px 10px;font-size:12px;">Restaurar padrão</button>
-                  <button class="c015-np-btn primary" id="npp-ctrl-close" style="padding:5px 10px;font-size:12px;">Fechar</button>
+                  <button class="c015-np-btn" id="npp-ctrl-reset" style="padding:5px 10px;font-size:12px;">Reset defaults</button>
+                  <button class="c015-np-btn primary" id="npp-ctrl-close" style="padding:5px 10px;font-size:12px;">Close</button>
                 </div>
               </div>
               <div class="npp-ctrl-body" id="npp-ctrl-body"></div>
@@ -761,13 +761,13 @@ NETPLAY_LOBBY_JS = r"""(() => {
           </div>
           <div class="npp-wait" id="npp-wait">
             <div style="font-size:18px;font-weight:700;" id="npp-wait-title"></div>
-            <div style="font-size:13px;color:#94a3b8;" id="npp-wait-sub">Conectando à sala Netplay (sem baixar a ROM)…</div>
+            <div style="font-size:13px;color:#94a3b8;" id="npp-wait-sub">Connecting to Netplay room (no ROM download)…</div>
           </div>
           <div class="npp-chat" id="npp-chat">
             <div class="npp-chat-log" id="npp-chat-log"></div>
             <form class="npp-chat-form" id="npp-chat-form">
-              <input type="text" id="npp-chat-in" placeholder="Mensagem…" autocomplete="off">
-              <button type="submit" class="c015-np-btn primary" style="padding:5px 10px;font-size:12px;">Enviar</button>
+              <input type="text" id="npp-chat-in" placeholder="Type a message…" autocomplete="off">
+              <button type="submit" class="c015-np-btn primary" style="padding:5px 10px;font-size:12px;">Send</button>
             </form>
           </div>
         </div>
@@ -799,8 +799,8 @@ NETPLAY_LOBBY_JS = r"""(() => {
 
     titleEl.textContent = `${room.rom_name} — ${room.room_name}`;
     waitTitle.textContent = `${room.rom_name} · ${room.room_name}`;
-    waitSub.textContent = 'Conectando à sala Netplay (streaming direto, sem baixar ROM)…';
-    statusEl.textContent = 'Conectando…';
+    waitSub.textContent = 'Connecting to Netplay room (direct stream, no ROM download)…';
+    statusEl.textContent = 'Connecting…';
     waitEl.style.display = 'flex';
     chatLog.innerHTML = '';
     toastsEl.innerHTML = '';
@@ -834,7 +834,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
         const id = ackSeq++;
         const timer = setTimeout(() => {
           pendingAcks.delete(id);
-          reject(new Error('Timeout esperando resposta do servidor'));
+          reject(new Error('Timed out waiting for server response'));
         }, 12000);
         pendingAcks.set(id, (args) => { clearTimeout(timer); resolve(args); });
         ws.send('42' + id + JSON.stringify([event, payload]));
@@ -941,7 +941,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
       return code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, 'Seta ');
     }
     function formatGp(btn) {
-      return typeof btn === 'number' && btn >= 0 ? 'Botão ' + btn : '—';
+      return typeof btn === 'number' && btn >= 0 ? 'Button ' + btn : '—';
     }
     function renderControlsModal() {
       ctrlBody.innerHTML = `
@@ -955,10 +955,10 @@ NETPLAY_LOBBY_JS = r"""(() => {
           <div class="npp-ctrl-row">
             <span style="font-size:12px;font-weight:600;color:#e2e8f0;">${esc(b.label)}</span>
             <button type="button" class="npp-bind-btn${lk ? ' listening' : ''}" data-bind-key="${b.idx}">
-              ${lk ? 'Pressione uma tecla…' : esc(formatKey(keyBinds[b.idx]))}
+              ${lk ? 'Press a key…' : esc(formatKey(keyBinds[b.idx]))}
             </button>
             <button type="button" class="npp-bind-btn${lg ? ' listening' : ''}" data-bind-gp="${b.idx}">
-              ${lg ? 'Pressione no controle…' : esc(formatGp(gpBinds[b.idx]))}
+              ${lg ? 'Press a button…' : esc(formatGp(gpBinds[b.idx]))}
             </button>
           </div>
         `;
@@ -1175,7 +1175,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
         const lines = [
           `P${playerIndex + 1} · ${w}×${h} · ${fps} fps`,
           `Ping: ${rttMs !== null ? rttMs + ' ms' : '—'} · Bitrate: ${kbps} kbps`,
-          `Codec: ${vCodec || 'H264'}${aCodec ? ' + ' + aCodec : ''} · Perda: ${lost} pkt`,
+          `Codec: ${vCodec || 'H264'}${aCodec ? ' + ' + aCodec : ''} · Loss: ${lost} pkt`,
           `WebRTC: ${pc.connectionState}${proto ? ' · ' + proto : ''}${candType ? ' (' + candType + ')' : ''}`
         ];
         if (hostEncoder) lines.push(`Host: ${hostEncoder}`);
@@ -1231,7 +1231,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
           try {
             const parsed = JSON.parse(m.data);
             if (parsed && parsed.type === 'host-left') {
-              waitSub.textContent = 'O Host encerrou a sala.';
+              waitSub.textContent = 'The Host closed the room.';
               waitEl.style.display = 'flex';
             } else if (parsed && parsed.type === 'host-info' && parsed.encoder) {
               hostEncoder = String(parsed.encoder);
@@ -1269,8 +1269,8 @@ NETPLAY_LOBBY_JS = r"""(() => {
             password: password || ''
           });
           if (ack && ack[0]) {
-            waitSub.textContent = 'Erro ao entrar: ' + ack[0];
-            statusEl.textContent = 'Rejeitado';
+            waitSub.textContent = 'Failed to join: ' + ack[0];
+            statusEl.textContent = 'Rejected';
             return;
           }
           const roster = (ack && ack[1]) || {};
@@ -1278,15 +1278,15 @@ NETPLAY_LOBBY_JS = r"""(() => {
           const myIdx = keys.indexOf(userid);
           if (myIdx >= 0) playerIndex = myIdx;
           if (keys.length && roster[keys[0]]) hostSid = roster[keys[0]].socketId;
-          statusEl.textContent = `P${playerIndex + 1} · Aguardando vídeo do Host…`;
-          waitSub.textContent = `Conectado como P${playerIndex + 1} (${playerName}). Aguardando stream de vídeo…`;
+          statusEl.textContent = `P${playerIndex + 1} · Waiting for Host video…`;
+          waitSub.textContent = `Connected as P${playerIndex + 1} (${playerName}). Waiting for video stream…`;
           setTimeout(() => {
             if (!pc && !closed && hostSid) {
               emitEvent('webrtc-signal', { target: hostSid, requestRenegotiate: true });
             }
           }, 2500);
         } catch (err) {
-          waitSub.textContent = 'Falha ao entrar na sala: ' + err.message;
+          waitSub.textContent = 'Failed to join room: ' + err.message;
         }
         return;
       }
@@ -1313,7 +1313,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
         } else if (evName === 'webrtc-signal' && data) {
           if (data.offer) {
             handleOffer(data.sender, data.offer).catch((e) => {
-              waitSub.textContent = 'Erro WebRTC: ' + e.message;
+              waitSub.textContent = 'WebRTC error: ' + e.message;
             });
           } else if (data.candidate) {
             if (remoteDescSet && pc) {
@@ -1329,11 +1329,11 @@ NETPLAY_LOBBY_JS = r"""(() => {
       }
     };
 
-    ws.onerror = () => { waitSub.textContent = 'Erro na conexão WebSocket com o servidor.'; };
+    ws.onerror = () => { waitSub.textContent = 'WebSocket connection error.'; };
     ws.onclose = () => {
       if (!closed) {
-        statusEl.textContent = 'Desconectado';
-        waitSub.textContent = 'Conexão encerrada.';
+        statusEl.textContent = 'Disconnected';
+        waitSub.textContent = 'Connection closed.';
         waitEl.style.display = 'flex';
       }
     };
