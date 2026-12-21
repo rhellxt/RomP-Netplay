@@ -18,6 +18,7 @@ To revert:
 from __future__ import annotations
 
 import argparse
+import gzip
 import py_compile
 import shutil
 import sys
@@ -167,7 +168,7 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
 DEFAULT_NETPLAY_API = Path("/backend/endpoints/netplay.py")
 DEFAULT_WEB_ROOT = Path("/var/www/html")
 ROOMS_API_MARKER = "async def get_all_open_rooms("
-INDEX_SCRIPT_TAG = '<script src="/netplay_lobby.js?v=1" defer></script>'
+INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=3" defer></script>'
 
 ROOMS_ENDPOINT_SNIPPET = """
 
@@ -312,6 +313,10 @@ NETPLAY_LOBBY_JS = r"""(() => {
         font-size: 22px !important; width: 22px !important; height: 22px !important;
         line-height: 22px !important; margin: 0 !important;
       }
+      html body .r-bottom-nav__group .r-bottom-nav__label,
+      html body .r-bottom-nav__group .${NAV_BTN_CLS} span { display: none !important; }
+      html body .r-bottom-nav__group .${NAV_BTN_CLS} { justify-content: center !important; padding: 0 10px !important; }
+      html body .r-bottom-nav__group .${NAV_BTN_CLS} svg { width: 24px !important; height: 24px !important; }
       #${MODAL_ID}, #${PLAYER_ID} {
         position: fixed; inset: 0; z-index: 99990; display: none;
         align-items: center; justify-content: center;
@@ -647,14 +652,12 @@ NETPLAY_LOBBY_JS = r"""(() => {
     const out = new Set();
     document.querySelectorAll('.romm-stats-nav-group').forEach((el) => out.add(el));
     if (!out.size) {
-      // Stock RomM 5.5.x desktop top pill bar & mobile bottom navigation bar
-      document.querySelectorAll('a[href="/platforms"], a[href="/collections"]').forEach((link) => {
-        const parent = link.parentElement;
-        if (parent && parent.querySelectorAll('a, button').length >= 3) {
-          out.add(parent);
-        }
+      // Stock RomM 5.5.x desktop top pill bar (.r-nav__center) & mobile bottom bar (.r-bottom-nav__group)
+      document.querySelectorAll('.r-nav__center').forEach((center) => {
+        const inner = center.querySelector('[role="tablist"], [role="group"], .r-segmented, .r-pill') || center.firstElementChild || center;
+        if (inner) out.add(inner);
       });
-      document.querySelectorAll('.v-bottom-navigation__content').forEach((el) => out.add(el));
+      document.querySelectorAll('.r-bottom-nav__group').forEach((el) => out.add(el));
     }
     return Array.from(out);
   }
@@ -664,8 +667,8 @@ NETPLAY_LOBBY_JS = r"""(() => {
     const groups = findNavContainers();
     groups.forEach((group) => {
       const isMobileBar = group.classList.contains('c015-mobile-bottom-group')
-        || group.classList.contains('v-bottom-navigation__content')
-        || !!group.closest('.v-bottom-navigation');
+        || group.classList.contains('r-bottom-nav__group')
+        || !!group.closest('.r-bottom-nav');
       if (isMobileBar && !group.classList.contains('c015-mobile-bottom-group')) {
         group.classList.add('c015-mobile-bottom-group');
       }
@@ -1458,23 +1461,47 @@ def apply_web_lobby_patch(web_root: Path) -> int:
         print(f"WARNING: Web root index.html not found ({index_html}); skipping Web Netplay Lobby.")
         return 0
 
-    lobby_path = web_root / "netplay_lobby.js"
+    assets_dir = web_root / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    lobby_path = assets_dir / "romp-netplay-lobby.js"
     lobby_path.write_text(NETPLAY_LOBBY_JS, encoding="utf-8")
 
+    # Clean up legacy path if present
+    legacy = web_root / "netplay_lobby.js"
+    if legacy.is_file():
+        legacy.unlink()
+
     html = index_html.read_text(encoding="utf-8")
-    if "netplay_lobby.js" not in html:
+    if INDEX_SCRIPT_TAG not in html:
         backup = index_html.with_suffix(".html.netplay.bak")
         if not backup.exists():
             shutil.copy2(index_html, backup)
             print(f"Backup saved to {backup}")
-        if "</body>" in html:
-            html = html.replace("</body>", f"  {INDEX_SCRIPT_TAG}\n</body>", 1)
-        else:
-            html = html.rstrip() + f"\n{INDEX_SCRIPT_TAG}\n"
+        import re as _re
+        html = _re.sub(
+            r'<script src="/(?:assets/romp-netplay-lobby|netplay_lobby)\.js\?v=\d+" defer></script>',
+            INDEX_SCRIPT_TAG,
+            html,
+        )
+        if INDEX_SCRIPT_TAG not in html:
+            if "</body>" in html:
+                html = html.replace("</body>", f"  {INDEX_SCRIPT_TAG}\n</body>", 1)
+            else:
+                html = html.rstrip() + f"\n{INDEX_SCRIPT_TAG}\n"
         index_html.write_text(html, encoding="utf-8")
         print(f"SUCCESS: Injected Netplay Lobby button & WebRTC player into {index_html}.")
     else:
         print(f"OK: Updated {lobby_path} (script tag already present in {index_html}).")
+
+    # RomM's internal nginx uses `gzip_static on;`, so browsers sending Accept-Encoding: gzip
+    # receive `index.html.gz` instead of `index.html`. Keep `index.html.gz` in sync!
+    index_gz = web_root / "index.html.gz"
+    if index_gz.is_file():
+        gz_bak = web_root / "index.html.gz.netplay.bak"
+        if not gz_bak.exists():
+            shutil.copy2(index_gz, gz_bak)
+        index_gz.write_bytes(gzip.compress(html.encode("utf-8"), compresslevel=9))
+        print(f"SUCCESS: Updated {index_gz} for nginx gzip_static.")
     return 0
 
 
@@ -1503,11 +1530,11 @@ def revert_patch(target: Path, api_target: Path, web_root: Path) -> int:
             print(f"SUCCESS: Reverted {fpath} from backup.")
             reverted_any = True
 
-    lobby_path = web_root / "netplay_lobby.js"
-    if lobby_path.is_file():
-        lobby_path.unlink()
-        print(f"Removed {lobby_path}.")
-        reverted_any = True
+    for lobby_path in (web_root / "assets" / "romp-netplay-lobby.js", web_root / "netplay_lobby.js"):
+        if lobby_path.is_file():
+            lobby_path.unlink()
+            print(f"Removed {lobby_path}.")
+            reverted_any = True
 
     index_html = web_root / "index.html"
     index_bak = index_html.with_suffix(".html.netplay.bak")
@@ -1515,6 +1542,14 @@ def revert_patch(target: Path, api_target: Path, web_root: Path) -> int:
         shutil.copy2(index_bak, index_html)
         index_bak.unlink()
         print(f"SUCCESS: Reverted {index_html} from backup.")
+        reverted_any = True
+
+    index_gz = web_root / "index.html.gz"
+    gz_bak = web_root / "index.html.gz.netplay.bak"
+    if gz_bak.is_file():
+        shutil.copy2(gz_bak, index_gz)
+        gz_bak.unlink()
+        print(f"SUCCESS: Reverted {index_gz} from backup.")
         reverted_any = True
 
     if not reverted_any:
