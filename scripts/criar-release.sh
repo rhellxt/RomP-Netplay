@@ -81,7 +81,7 @@ fi
 
 ARQUIVOS=()
 if [ "$CI" -eq 1 ]; then
-    [ -z "$TAG_REMOTA" ] ||
+    [ "$TAG_REMOTA" != "$COMMIT" ] ||
         problema "A tag $TAG já foi enviada. Repita o workflow Release em Actions, se ele falhou."
 else
     if ! tem gh; then
