@@ -12,7 +12,7 @@ This release also brings everything listed under netplay.23, which was tagged bu
 
 ### Added
 
-- Linux scripts that install the whole build environment, build every package and publish releases, plus documentation in Portuguese.
+- Linux scripts that install the whole build environment, build every package and publish releases, plus documentation for users and developers in `docs/`.
 
 ### Fixed
 

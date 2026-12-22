@@ -1,83 +1,83 @@
 # Troubleshooting
 
-## Onde estão os logs
+## Where the logs are
 
-| Origem | Local |
+| Source | Place |
 |---|---|
-| RomP | `logs/romp.log` na [pasta de dados](arquitetura.md#dados-em-disco), mais `romp.1.log` a `romp.4.log`; em *About RomP → Show log* |
-| Último jogo | *About RomP → Copy the last game's log* |
-| Scripts | `logs/` na raiz do repositório |
+| RomP | `logs/romp.log` in the [data folder](architecture.md#data-on-disk), plus `romp.1.log` to `romp.4.log`; in the app, *About RomP → Show log* |
+| Last game | *About RomP → Copy the last game's log* |
+| Scripts | `logs/` in the repository root |
 | RomM | `docker logs romm` |
 | CI | GitHub → Actions |
 
-Para mais detalhe:
+For more detail:
 
 ```bash
 RUST_LOG=romp_netplay=debug,romp_app=debug,info ./RomP-*.AppImage
 ```
 
-O log para de crescer em 20 MB. Ele pode ter o endereço do servidor e nomes de jogos: revise antes
-de compartilhar.
+The log stops growing at 20 MB. It can contain your server's address and game names: look through it
+before sharing.
 
 ## Netplay
 
-| Sintoma | Causa provável | O que fazer |
+| Symptom | Likely cause | What to do |
 |---|---|---|
-| Erro ao abrir a sala, ou sala recusada | RomM 5.5.x sem o patch, ou patch perdido ao recriar o contêiner | Aplique o [patch](servidor-romm.md) e reinicie o RomM |
-| Erro de autorização logo após parear | Token revogado ou sem permissão | Pareie de novo nas configurações |
-| Tempo esgotado ao conectar | Proxy sem WebSocket em `/netplay/socket.io/` | Ajuste o proxy ([exemplo](servidor-romm.md#rede)) |
-| Entra na sala, mas o vídeo não aparece; `WebRTC peer state changed` termina em `failed` | NAT restritivo ou CGNAT | Configure TURN no RomM |
-| Sala não aparece no lobby global | O lobby parte dos jogos em atividade no RomM | Procure pela página do jogo; use *Refresh* |
-| HUD mostra `CPU · OpenH264` com GPU disponível | `ffmpeg` ausente ou sem o encoder | Instale o `ffmpeg`; confira com `ffmpeg -encoders \| grep h264`; reinicie o RomP |
-| VA-API não é detectada em máquina com duas GPUs | O RomP só usa `/dev/dri/renderD128` | Sem solução por configuração hoje |
-| Imagem travando ou borrada | Banda de upload do Host insuficiente | Reduza *Stream quality*; cada Guest consome a taxa inteira |
-| Guest quase sem som | O volume do Guest começa em 20% | Aumente *Volume* |
-| Ninguém ouve o microfone | Ele começa desligado, ou o *Noise gate* está alto | Ligue *Mic*, escolha *Microphone*, reduza o *Noise gate* |
-| Navegador não oferece microfone | Página sem HTTPS | Sirva o RomM por HTTPS |
-| Controle do Host interfere no do Guest | Mesma porta nos dois | As portas dos Guests têm prioridade; mude a porta local |
+| Error opening a room, or the room is refused | RomM 5.5.x without the patch, or the patch was lost when the container was recreated | Apply the [patch](romm-server.md) and restart RomM |
+| Authorization error right after pairing | Token revoked or without permission | Pair again in Settings |
+| Timeout while connecting | Proxy without WebSocket on `/netplay/socket.io/` | Fix the proxy ([example](romm-server.md#network)) |
+| Joins the room but no video; `WebRTC peer state changed` ends in `failed` | Restrictive NAT or CGNAT | Set up TURN in RomM |
+| Room missing from the global lobby | The lobby starts from games with activity in RomM | Look on the game's page; use *Refresh* |
+| HUD shows `CPU · OpenH264` although there is a GPU | `ffmpeg` missing or without the encoder | Install `ffmpeg`; check with `ffmpeg -encoders \| grep h264`; restart RomP |
+| VA-API not detected on a computer with two GPUs | RomP only uses `/dev/dri/renderD128` | No setting for this today |
+| Stuttering or blurry video | Not enough upload bandwidth on the Host | Lower *Stream quality*; each Guest takes the full bitrate |
+| Guest almost silent | Guest volume starts at 20% | Raise *Volume* |
+| Nobody hears the microphone | It starts off, or *Noise gate* is too high | Turn *Mic* on, choose the *Microphone*, lower the *Noise gate* |
+| Browser offers no microphone | Page without HTTPS | Serve RomM over HTTPS |
+| The Host's controller interferes with a Guest's | Both on the same port | Guest ports take priority; change the local port |
 
-Linhas úteis no log: `Netplay Host room opened`, `Creating WebRTC peer for guest`,
+Useful log lines: `Netplay Host room opened`, `Creating WebRTC peer for guest`,
 `WebRTC peer state changed`, `Detected hardware H.264 encoder`, `falling back to CPU`,
 `signaling disconnected`.
 
-Para isolar GPU: `ROMP_NETPLAY_DISABLE_HW=1`. Para isolar o servidor: exemplo `probe` em
-[netplay.md](netplay.md#testar-só-a-sinalização).
+To rule out the GPU: `ROMP_NETPLAY_DISABLE_HW=1`. To test the server alone: the `probe` example in
+[netplay.md](netplay.md#testing-signaling-alone).
 
-## Aplicativo
+## App
 
-| Sintoma | O que fazer |
+| Symptom | What to do |
 |---|---|
-| AppImage não abre e cita FUSE | `--appimage-extract-and-run`, ou `sudo apt install fuse3` |
-| `GLIBC_2.xx not found` | Sistema mais antigo que o Ubuntu 22.04, ou binário compilado em sistema mais novo. Use o da página de Releases |
-| Janela não abre no X11 | `scripts/instalar-ambiente.sh --so-executar` |
-| `romp-runner` não encontrado | Ele precisa estar na mesma pasta que o `romp`. No repositório, rode `scripts/compilar.sh --so-binarios` |
-| Jogo fecha ao iniciar | *Show details* na janela do jogo mostra o erro do emulador |
-| `landlock unsupported by this kernel` | Só um aviso: o emulador roda sem sandbox |
-| `Vulkan is unavailable` | Atualize o driver e instale `libvulkan1` |
+| AppImage doesn't open and mentions FUSE | `--appimage-extract-and-run`, or `sudo apt install fuse3` |
+| `GLIBC_2.xx not found` | A system older than Ubuntu 22.04, or a binary built on a newer one. Use the one from Releases |
+| No window on X11 | `scripts/install-environment.sh --run-only` |
+| `romp-runner` not found | It has to be in the same folder as `romp`. In the repository, run `scripts/build.sh --binaries-only` |
+| Game closes on start | *Show details* in the game window shows the emulator's error |
+| `landlock unsupported by this kernel` | Only a warning: the emulator runs without a sandbox |
+| `Vulkan is unavailable` | Update the driver and install `libvulkan1` |
 
-## Compilação e scripts
+## Build and scripts
 
-| Sintoma | O que fazer |
+| Symptom | What to do |
 |---|---|
-| `Faltam: cmake ...` | `scripts/instalar-ambiente.sh` |
-| `Could not find ... .pc` ou `pkg-config` falhou | Falta um pacote `-dev`: `scripts/instalar-ambiente.sh --verificar` |
-| `compilar.sh` saiu com código 2 | Os binários existem; procure `Não gerado` no log |
-| `encodes_snes_rgba_frame...` ou `roundtrips_h264...` falham com `None` | Máquina com GPU: rode com `ROMP_NETPLAY_DISABLE_HW=1` |
-| `translations-check` mostra muitas diferenças | Rode com `LC_ALL=C` |
-| `criar-release.sh` lista problemas | Cada linha diz a correção; nada foi publicado |
-| Workflow Release falhou | [Release que falhou](compilacao-e-release.md#release-que-falhou) |
+| `Missing: cmake ...` | `scripts/install-environment.sh` |
+| `Could not find ... .pc`, or `pkg-config` failed | A `-dev` package is missing: `scripts/install-environment.sh --check` |
+| `build.sh` exited with code 2 | The binaries are there; look for `Not made` in the log |
+| `encodes_snes_rgba_frame...` or `roundtrips_h264...` fail with `None` | A computer with a GPU: run with `ROMP_NETPLAY_DISABLE_HW=1` |
+| `translations-check` shows many differences | Run it with `LC_ALL=C` |
+| `create-release.sh` lists problems | Each line says what to fix; nothing was published |
+| The Release workflow failed | [When a release fails](build-and-release.md#when-a-release-fails) |
 
-## Problemas conhecidos
+## Known problems
 
-Conferidos em 2026-12-22:
+Checked on 2026-12-22:
 
-- **Versões até a `netplay.23` procuram atualizações no RomP original.** Quando ele lançar uma versão
-  maior que 0.25.0, essas instalações vão oferecer uma atualização **sem Netplay**. Recuse e instale
-  à mão a versão mais nova de [Releases](https://github.com/rhellxt/RomP-Netplay/releases). A partir
-  da `netplay.24`, o app consulta só este repositório e ignora versões sem o
-  sufixo `-netplay.N`.
-- **`v0.25.0-netplay.23` tem tag, mas não tem release:** o GitHub não forneceu máquina macOS em 15
-  minutos e a publicação não rodou. O conteúdo dela saiu na `netplay.24`.
-- **Dois testes de H.264 falham em máquinas com encoder de GPU** (veja a tabela acima).
-- **O emulador não tem a rede bloqueada no Linux nem no Windows**, só no macOS
-  ([detalhes](arquitetura.md#sandbox-do-emulador)).
+- **Builds up to `netplay.23` look for updates in the original RomP.** When it releases a version
+  above 0.25.0, those installs will offer an update **without Netplay**. Decline it and install the
+  newest version from [Releases](https://github.com/rhellxt/RomP-Netplay/releases) by hand. From
+  `netplay.24` on, the app only asks this repository and ignores versions without the `-netplay.N`
+  suffix.
+- **`v0.25.0-netplay.23` has a tag but no release:** GitHub provided no macOS machine within 15
+  minutes, so publishing didn't run. Its changes are part of `netplay.24`.
+- **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
+- **The emulator's network isn't blocked on Linux or Windows**, only on macOS
+  ([details](architecture.md#emulator-sandbox)).

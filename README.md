@@ -5,183 +5,179 @@
 <h1 align="center">RomP Netplay</h1>
 
 <p align="center">
-  <strong>Netplay por streaming WebRTC para o <a href="https://github.com/RompEmu/RomP">RomP</a>, integrado ao <a href="https://romm.app">RomM</a>.</strong>
+  <strong>WebRTC streaming Netplay for <a href="https://github.com/RompEmu/RomP">RomP</a>, integrated with <a href="https://romm.app">RomM</a>.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Baseado no RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.24-6f42c1" alt="Versão do Netplay">
+  <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Based on RomP v0.25.0">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.24-6f42c1" alt="Netplay version">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-green" alt="Licença: GPL-3.0-or-later"></a>
-  <img src="https://img.shields.io/badge/estado-prot%C3%B3tipo%20ativo-orange" alt="Estado: protótipo ativo">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" alt="License: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/status-active%20prototype-orange" alt="Status: active prototype">
 </p>
 
 ---
 
-> **Sobre o fork:** o RomP Netplay é um fork independente do
-> **[RomP](https://github.com/RompEmu/RomP)**, criado por **Beshr Kayali Reinholdsson**, a quem
-> pertence todo o crédito pelo aplicativo, pelo emulador isolado, pela interface e pela integração
-> com o RomM. Este fork acrescenta o Netplay.
+> **About the fork:** RomP Netplay is an independent fork of
+> **[RomP](https://github.com/RompEmu/RomP)**, created by **Beshr Kayali Reinholdsson**, who
+> deserves all credit for the app, the sandboxed emulator, the interface and the RomM integration.
+> This fork adds Netplay.
 
-## O que é
+## What it is
 
-O RomP Netplay joga a biblioteca do seu servidor [RomM](https://romm.app) e permite jogar com amigos
-pela internet. O **Host** roda o jogo e transmite vídeo e áudio; até três **Guests** assistem e
-jogam com os próprios controles. Só o Host precisa da ROM e do emulador.
+RomP Netplay plays the library of your [RomM](https://romm.app) server and lets you play with
+friends over the internet. The **Host** runs the game and streams video and audio; up to three
+**Guests** watch and play with their own controllers. Only the Host needs the ROM and the emulator.
 
-- Joga com outro RomP (Linux e Windows) ou com o navegador, pelo RomM.
-- Vídeo H.264 codificado na GPU, com troca automática para a CPU se ela falhar.
-- Chat de texto e de voz, com indicação de quem está falando.
-- Lobby com as salas abertas, senha opcional e qualidade ajustável durante o jogo.
+- Plays with another RomP (Linux and Windows) or with a browser, through RomM.
+- H.264 video encoded on the GPU, switching to the CPU by itself if that fails.
+- Text and voice chat, showing who is speaking.
+- A lobby of open rooms, optional passwords and quality you can change while playing.
 
-> O projeto é um **protótipo ativo**: espere mudanças rápidas e arestas.
+> The project is an **active prototype**: expect rapid changes and rough edges.
 
-![Biblioteca do RomP](docs/screenshots/library.png)
+![RomP's library](docs/screenshots/library.png)
 
-## Instalação
+## Installation
 
-### Só quero jogar
+### I just want to play
 
-1. Baixe o pacote do seu sistema em **[Releases](https://github.com/rhellxt/RomP-Netplay/releases)**.
-2. Linux: `chmod +x RomP-*.AppImage && ./RomP-*.AppImage` (há também `.deb`, `.rpm` e `.tar.gz`).
-   Windows: extraia o `.zip` e abra `romp.exe`; no SmartScreen, *Mais informações → Executar assim
-   mesmo*.
-3. Prepare o [servidor RomM](#servidor-romm).
+1. Download your system's package from
+   **[Releases](https://github.com/rhellxt/RomP-Netplay/releases)**.
+2. Linux: `chmod +x RomP-*.AppImage && ./RomP-*.AppImage` (there are also `.deb`, `.rpm` and
+   `.tar.gz`). Windows: extract the `.zip` and open `romp.exe`; in SmartScreen, *More info → Run
+   anyway*.
+3. Set up the [RomM server](#romm-server).
 
-### Quero instalar o ambiente completo e compilar
+### I want the whole environment, to build it myself
 
-Um script instala compiladores, bibliotecas, Rust, FFmpeg e o GitHub CLI (Ubuntu 22.04+ e
+One script installs compilers, libraries, Rust, FFmpeg and the GitHub CLI (Ubuntu 22.04+ and
 Debian 12+):
 
 ```bash
 git clone https://github.com/rhellxt/RomP-Netplay.git
 cd RomP-Netplay
-scripts/instalar-ambiente.sh        # instala tudo; pede a senha do sudo
-scripts/compilar.sh --executar      # compila e abre o RomP
+scripts/install-environment.sh      # installs everything; asks for your sudo password
+scripts/build.sh --run              # builds and opens RomP
 ```
 
-`scripts/instalar-ambiente.sh --verificar` mostra o que falta sem instalar nada. Outras
-distribuições, Windows e demais opções: **[docs/instalacao.md](docs/instalacao.md)**.
+`scripts/install-environment.sh --check` shows what is missing without installing anything. Other
+distributions, Windows and more options: **[docs/installation.md](docs/installation.md)**.
 
-### Servidor RomM
+### RomM server
 
-É preciso um RomM 5.5 ou mais novo. O RomM original não aceita o token do RomP no Netplay, então
-escolha uma opção:
+You need RomM 5.5 or newer. Stock RomM doesn't accept RomP's token for Netplay, so choose one:
 
-- usar o [`romm-arena`](https://github.com/rhellxt/romm-arena), fork do RomM com suporte nativo; ou
-- aplicar o patch reversível no seu RomM 5.5.x:
+- use [`romm-arena`](https://github.com/rhellxt/romm-arena), a RomM fork with native support; or
+- apply the reversible patch to your RomM 5.5.x:
 
   ```bash
   docker exec -i romm python3 - < scripts/patch_romm_netplay_token.py
   docker restart romm
   ```
 
-O patch também põe um botão **Netplay** no RomM, para entrar nas salas pelo navegador. Proxy, TURN e
-como reverter: **[docs/servidor-romm.md](docs/servidor-romm.md)**.
+The patch also puts a **Netplay** button in RomM, to join rooms from a browser. Proxy, TURN and how
+to revert: **[docs/romm-server.md](docs/romm-server.md)**.
 
-## Como usar
+## How to use it
 
-A interface do Netplay ainda está em inglês; os nomes abaixo são os que aparecem na tela.
+**Connect to RomM:** open RomP, enter your server's address and approve the pairing in RomM.
 
-**Conectar ao RomM:** abra o RomP, informe o endereço do servidor e aprove o pareamento no RomM.
+**Be the Host:**
 
-**Ser o Host:**
-
-1. Na página do jogo, escolha **Host & Play**. Com o jogo já aberto: menu → **Netplay (Host)**.
-2. Preencha **Room name** e, se quiser, **Room password**. Escolha o número de jogadores e a
+1. On the game's page, choose **Host & Play**. With the game already open: menu → **Netplay (Host)**.
+2. Fill in **Room name** and, if you like, **Room password**. Choose the number of players and the
    **Stream quality**.
-3. Inicie a sala. Você é o P1. O menu mostra os jogadores e o chat.
+3. Start the room. You are P1. The menu shows the players and the chat.
 
-**Entrar como Guest:**
+**Join as a Guest:**
 
-- No RomP: **Netplay Lobby**, na barra lateral, ou **Netplay…** na página do jogo. Escolha a sala.
-- No navegador: botão **Netplay** no menu do RomM.
+- In RomP: **Netplay Lobby** in the sidebar, or **Netplay…** on the game's page. Choose the room.
+- In a browser: the **Netplay** button in RomM's menu.
 
-**Voz:** o microfone começa desligado. No painel **Voice chat**, ligue **Mic**, escolha
-**Microphone** e ajuste **Mic volume** e **Noise gate**.
+**Voice:** the microphone starts off. In the **Voice chat** panel, turn **Mic** on, choose the
+**Microphone** and adjust **Mic volume** and **Noise gate**.
 
-**Som do Guest:** começa em 20%; ajuste em **Volume**.
+**Guest sound:** starts at 20%; change it with **Volume**.
 
-## Arquitetura
+## Architecture
 
 ```mermaid
 flowchart LR
-  Runner["romp-runner<br/>emulador isolado"] -- "quadros e áudio" --> App["romp-app (Host)<br/>interface e WebRTC"]
-  App -- "controles" --> Runner
-  App -- "sala, sinalização, chat" --- RomM["Servidor RomM"]
-  Guest["Guest<br/>RomP ou navegador"] -- "sala, sinalização, chat" --- RomM
-  App -- "vídeo, áudio, voz" --> Guest
-  Guest -- "controles, voz" --> App
+  Runner["romp-runner<br/>sandboxed emulator"] -- "frames and audio" --> App["romp-app (Host)<br/>interface and WebRTC"]
+  App -- "controls" --> Runner
+  App -- "room, signaling, chat" --- RomM["RomM server"]
+  Guest["Guest<br/>RomP or browser"] -- "room, signaling, chat" --- RomM
+  App -- "video, audio, voice" --> Guest
+  Guest -- "controls, voice" --> App
 ```
 
-O RomM apresenta os jogadores; vídeo, áudio e controles vão direto entre eles. O emulador roda em um
-processo separado, com acesso restrito a arquivos, e toda a rede do Netplay fica no aplicativo.
+RomM introduces the players; video, audio and controls go straight between them. The emulator runs
+in a separate process with restricted file access, and all of Netplay's networking stays in the app.
 
-| Crate | Papel |
+| Crate | Role |
 |---|---|
-| `romp-app` | Interface, RomM, saves e telas de Netplay |
-| `romp-runner` | Processo isolado do emulador |
-| `romp-netplay` | Sinalização, WebRTC, codificação, controles e voz |
-| `romp-proto` | Comunicação entre app e runner |
-| `romp-libretro`, `romp-cheevos` | Emuladores libretro; RetroAchievements |
+| `romp-app` | Interface, RomM, saves and Netplay screens |
+| `romp-runner` | The emulator's sandboxed process |
+| `romp-netplay` | Signaling, WebRTC, encoding, controls and voice |
+| `romp-proto` | Communication between app and runner |
+| `romp-libretro`, `romp-cheevos` | libretro emulators; RetroAchievements |
 
-Detalhes: **[docs/arquitetura.md](docs/arquitetura.md)** e **[docs/netplay.md](docs/netplay.md)**.
+Details: **[docs/architecture.md](docs/architecture.md)** and **[docs/netplay.md](docs/netplay.md)**.
 
-## Compilação e releases
+## Build and releases
 
-| Script | O que faz |
+| Script | What it does |
 |---|---|
-| `scripts/instalar-ambiente.sh` | Instala o ambiente |
-| `scripts/compilar.sh` | Compila e gera AppImage, `.deb`, `.rpm` e `.tar.gz` em `dist/` |
-| `scripts/criar-release.sh --ci` | Envia a tag; o GitHub Actions compila Linux e Windows e publica |
-| `scripts/criar-release.sh` | Publica os pacotes compilados na sua máquina |
+| `scripts/install-environment.sh` | Installs the environment |
+| `scripts/build.sh` | Builds and makes the AppImage, `.deb`, `.rpm` and `.tar.gz` in `dist/` |
+| `scripts/create-release.sh --ci` | Pushes the tag; GitHub Actions builds Linux and Windows and publishes |
+| `scripts/create-release.sh` | Publishes the packages built on your computer |
 
-`--simular` confere uma release sem publicar. Passo a passo:
-**[docs/compilacao-e-release.md](docs/compilacao-e-release.md)**.
+`--dry-run` checks a release without publishing. Step by step:
+**[docs/build-and-release.md](docs/build-and-release.md)**.
 
 ## Troubleshooting
 
-| Problema | Solução rápida |
+| Problem | Quick fix |
 |---|---|
-| Não abre ou não entra na sala | Aplique o patch no RomM de novo e confira WebSocket no proxy |
-| Entra, mas sem vídeo | Rede restritiva: configure TURN no RomM |
-| Mostra `CPU · OpenH264` com GPU disponível | Instale o `ffmpeg` e reinicie o RomP |
-| Vídeo travando | Reduza **Stream quality** |
-| AppImage reclama de FUSE | `./RomP-*.AppImage --appimage-extract-and-run` |
-| Aviso de nova versão em `netplay.23` ou anterior | Recuse: ele leva ao RomP original, sem Netplay. Baixe em [Releases](https://github.com/rhellxt/RomP-Netplay/releases) |
+| Can't open or join a room | Apply the RomM patch again and check WebSocket in your proxy |
+| Joins, but no video | Restrictive network: set up TURN in RomM |
+| Shows `CPU · OpenH264` although there is a GPU | Install `ffmpeg` and restart RomP |
+| Stuttering video | Lower **Stream quality** |
+| AppImage complains about FUSE | `./RomP-*.AppImage --appimage-extract-and-run` |
+| Update offer in `netplay.23` or older | Decline it: it leads to the original RomP, without Netplay. Download from [Releases](https://github.com/rhellxt/RomP-Netplay/releases) |
 
-Os logs ficam em `~/.local/share/Romp/logs/romp.log` (Linux) ou
-`%LOCALAPPDATA%\Romp\logs\romp.log` (Windows). Lista completa e problemas conhecidos:
-**[docs/troubleshooting.md](docs/troubleshooting.md)**.
+Logs are in `~/.local/share/Romp/logs/romp.log` (Linux) or `%LOCALAPPDATA%\Romp\logs\romp.log`
+(Windows). Full list and known problems: **[docs/troubleshooting.md](docs/troubleshooting.md)**.
 
-## Estado do projeto
+## Status
 
-| Fase | Entrega | Estado |
+| Phase | Delivers | Status |
 |---|---|---|
-| 1 | Sinalização e salas do RomM (`romp-netplay`) | ✅ Pronto |
-| 2 | Host: 2 a 4 jogadores, senha, streaming para o navegador | ✅ Funcionando |
-| 3 | Guest nativo e autenticação por Client Token | ✅ Funcionando |
-| 4 | Codificação na GPU, HUD, chat, qualidade ao vivo | ✅ Funcionando |
-| 5 | Voz entre RomP e navegador, tela de encerramento, menu sem pausa | 🚧 Em andamento |
+| 1 | RomM signaling and rooms (`romp-netplay`) | ✅ Done |
+| 2 | Host: 2 to 4 players, password, streaming to browsers | ✅ Working |
+| 3 | Native Guest and Client Token authentication | ✅ Working |
+| 4 | GPU encoding, HUD, chat, live quality switching | ✅ Working |
+| 5 | Voice between RomP and browsers, end screen, menu without pausing | 🚧 In progress |
 
-## Documentação
+## Documentation
 
-[Instalação](docs/instalacao.md) · [Servidor RomM](docs/servidor-romm.md) ·
-[Arquitetura](docs/arquitetura.md) · [Netplay](docs/netplay.md) ·
-[Desenvolvimento](docs/desenvolvimento.md) ·
-[Compilação e release](docs/compilacao-e-release.md) ·
-[Troubleshooting](docs/troubleshooting.md) · [Mudanças](CHANGELOG.md) ·
-[Privacidade](PRIVACY.md) · [Contribuição](CONTRIBUTING.md)
+[Installation](docs/installation.md) · [RomM server](docs/romm-server.md) ·
+[Architecture](docs/architecture.md) · [Netplay](docs/netplay.md) ·
+[Development](docs/development.md) · [Build and release](docs/build-and-release.md) ·
+[Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) ·
+[Contributing](CONTRIBUTING.md)
 
-Modelos de IA: comecem pelo [GEMINI.md](GEMINI.md).
+AI models: start with [GEMINI.md](GEMINI.md).
 
-## Créditos
+## Credits
 
-- **[RomP](https://github.com/RompEmu/RomP)**, de Beshr Kayali Reinholdsson: o aplicativo original.
-- **[RomM](https://github.com/rommapp/romm)**: gerenciador de ROMs e servidor de sinalização.
-- **[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS)**: referência do protocolo de Netplay.
+- **[RomP](https://github.com/RompEmu/RomP)** by Beshr Kayali Reinholdsson: the original app.
+- **[RomM](https://github.com/rommapp/romm)**: ROM manager and signaling server.
+- **[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS)**: reference for the Netplay protocol.
 
-## Licença
+## License
 
-Software livre sob a [GNU General Public License](LICENSE), versão 3 ou, a seu critério, qualquer
-versão posterior.
+Free software under the [GNU General Public License](LICENSE), version 3 or, at your option, any
+later version.
