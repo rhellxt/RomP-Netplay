@@ -62,6 +62,9 @@ Pontos de entrada do Netplay: `crates/romp-app/src/play.rs` (Host dentro do jogo
    DataChannel, voz ou chat precisa ser feita também lá.
 6. Texto de interface usa `@tr`/`tr!`. Ao mudar algum, rode `LC_ALL=C make translations` e inclua
    os `.pot` no commit.
+7. O atualizador só pode consultar `rhellxt/RomP-Netplay` e só aceita versões `X.Y.Z-netplay.N`. Ao
+   trazer código do upstream, não deixe `updates.rs` nem `APPIMAGE_UPDATE` (`Makefile`) voltarem a
+   apontar para `RompEmu/RomP`: os usuários perderiam o Netplay.
 
 ## Regras de trabalho
 

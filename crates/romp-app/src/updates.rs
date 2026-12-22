@@ -3,7 +3,9 @@ use crate::external::Asset;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const RELEASES: &str = "https://api.github.com/repos/RompEmu/RomP/releases/latest";
+/// This fork's releases, not the original RomP's, which have no Netplay. It's the whole list
+/// because `releases/latest` leaves out pre-releases, and every Netplay release is one.
+pub const RELEASES: &str = "https://api.github.com/repos/rhellxt/RomP-Netplay/releases?per_page=30";
 pub const STATE_KEY: &str = "updates";
 const CHECK_EVERY: i64 = 24 * 60 * 60;
 
@@ -132,11 +134,17 @@ impl State {
     }
 }
 
-/// `0.13.1` or `v0.13.1`. Pre-releases and anything else give `None`.
-fn version(tag: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
+/// `0.25.0-netplay.23`, with or without a `v`. Anything else gives `None`, the original RomP's
+/// `0.26.0` included, so a release without Netplay is never offered, not even one an earlier
+/// build saved.
+fn version(tag: &str) -> Option<(u64, u64, u64, u64)> {
+    let (base, netplay) = tag
+        .strip_prefix('v')
+        .unwrap_or(tag)
+        .split_once("-netplay.")?;
+    let mut parts = base.split('.');
     let mut next = || parts.next()?.parse().ok();
-    let found = (next()?, next()?, next()?);
+    let found = (next()?, next()?, next()?, netplay.parse().ok()?);
     parts.next().is_none().then_some(found)
 }
 
@@ -148,12 +156,14 @@ fn newer(candidate: &str, current: &str) -> bool {
 struct GitHubRelease {
     tag_name: String,
     html_url: String,
+    #[serde(default)]
+    draft: bool,
     assets: Vec<Asset>,
 }
 
 fn release_from(found: GitHubRelease, platform: Platform) -> Option<Release> {
-    let (major, minor, patch) = version(&found.tag_name)?;
-    let version = format!("{major}.{minor}.{patch}");
+    let (major, minor, patch, netplay) = version(&found.tag_name)?;
+    let version = format!("{major}.{minor}.{patch}-netplay.{netplay}");
     let file = platform.asset_name(&version);
     let asset = found.assets.into_iter().find(|a| a.name == file);
     Some(Release {
@@ -165,12 +175,20 @@ fn release_from(found: GitHubRelease, platform: Platform) -> Option<Release> {
     })
 }
 
+/// The release with the highest version, whatever order GitHub lists them in.
+fn newest(found: Vec<GitHubRelease>) -> Option<GitHubRelease> {
+    found
+        .into_iter()
+        .filter(|r| !r.draft && version(&r.tag_name).is_some())
+        .max_by_key(|r| version(&r.tag_name))
+}
+
 pub async fn latest(
     http: &reqwest::Client,
     url: &str,
     platform: Platform,
 ) -> Result<Release, String> {
-    let found: GitHubRelease = http
+    let found: Vec<GitHubRelease> = http
         .get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
@@ -180,8 +198,9 @@ pub async fn latest(
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let tag = found.tag_name.clone();
-    release_from(found, platform).ok_or_else(|| format!("{tag} isn't a version"))
+    newest(found)
+        .and_then(|found| release_from(found, platform))
+        .ok_or_else(|| "GitHub lists no RomP Netplay release".to_string())
 }
 
 /// This build's version. Development builds can pretend to be another, to try the update check.
@@ -190,7 +209,11 @@ pub fn current_version() -> String {
     if let Ok(pretend) = std::env::var("ROMP_PRETEND_VERSION") {
         return pretend;
     }
-    env!("CARGO_PKG_VERSION").to_string()
+    format!(
+        "{}-{}",
+        env!("CARGO_PKG_VERSION"),
+        romp_netplay::NETPLAY_VERSION
+    )
 }
 
 /// Whether Homebrew installed RomP, which then updates it with `brew upgrade`.
@@ -210,7 +233,8 @@ mod tests {
     fn github(tag: &str, names: &[&str]) -> GitHubRelease {
         GitHubRelease {
             tag_name: tag.into(),
-            html_url: format!("https://github.com/RompEmu/RomP/releases/tag/{tag}"),
+            html_url: format!("https://github.com/rhellxt/RomP-Netplay/releases/tag/{tag}"),
+            draft: false,
             assets: names
                 .iter()
                 .map(|name| Asset {
@@ -223,24 +247,24 @@ mod tests {
     }
 
     const ALL_FILES: [&str; 12] = [
-        "RomP-0.13.1-linux-x86_64.tar.gz",
-        "RomP-0.13.1-linux-x86_64.tar.gz.sha512",
-        "RomP-0.13.1-macos-arm64.zip",
-        "RomP-0.13.1-macos-arm64.zip.sha512",
-        "RomP-0.13.1-windows-x86_64.zip",
-        "RomP-0.13.1-windows-x86_64.zip.sha512",
-        "RomP-0.13.1-x86_64.AppImage",
-        "RomP-0.13.1-x86_64.AppImage.sha512",
-        "RomP-0.13.1-x86_64.deb",
-        "RomP-0.13.1-x86_64.deb.sha512",
-        "RomP-0.13.1-x86_64.rpm",
-        "RomP-0.13.1-x86_64.rpm.sha512",
+        "RomP-0.13.1-netplay.2-linux-x86_64.tar.gz",
+        "RomP-0.13.1-netplay.2-linux-x86_64.tar.gz.sha512",
+        "RomP-0.13.1-netplay.2-macos-arm64.zip",
+        "RomP-0.13.1-netplay.2-macos-arm64.zip.sha512",
+        "RomP-0.13.1-netplay.2-windows-x86_64.zip",
+        "RomP-0.13.1-netplay.2-windows-x86_64.zip.sha512",
+        "RomP-0.13.1-netplay.2-x86_64.AppImage",
+        "RomP-0.13.1-netplay.2-x86_64.AppImage.sha512",
+        "RomP-0.13.1-netplay.2-x86_64.deb",
+        "RomP-0.13.1-netplay.2-x86_64.deb.sha512",
+        "RomP-0.13.1-netplay.2-x86_64.rpm",
+        "RomP-0.13.1-netplay.2-x86_64.rpm.sha512",
     ];
 
     fn release(version: &str) -> Release {
         Release {
             version: version.into(),
-            page: format!("https://github.com/RompEmu/RomP/releases/tag/v{version}"),
+            page: format!("https://github.com/rhellxt/RomP-Netplay/releases/tag/v{version}"),
             download: None,
             file: None,
             digest: None,
@@ -248,52 +272,82 @@ mod tests {
     }
 
     #[test]
-    fn versions_parse_with_or_without_a_v() {
-        assert_eq!(version("v0.13.1"), Some((0, 13, 1)));
-        assert_eq!(version("0.13.1"), Some((0, 13, 1)));
+    fn only_netplay_versions_parse() {
+        assert_eq!(version("v0.25.0-netplay.23"), Some((0, 25, 0, 23)));
+        assert_eq!(version("0.25.0-netplay.23"), Some((0, 25, 0, 23)));
+        assert_eq!(version("v0.26.0"), None);
         assert_eq!(version("v1.0.0-beta.1"), None);
-        assert_eq!(version("v1.0"), None);
+        assert_eq!(version("v1.0-netplay.1"), None);
+        assert_eq!(version("v1.0.0.0-netplay.1"), None);
+        assert_eq!(version("v1.0.0-netplay."), None);
         assert_eq!(version("nightly"), None);
     }
 
     #[test]
     fn versions_compare_by_number_not_text() {
-        assert!(newer("0.13.10", "0.13.9"));
-        assert!(newer("v0.14.0", "0.13.1"));
-        assert!(newer("1.0.0", "0.99.99"));
-        assert!(!newer("0.13.1", "0.13.1"));
-        assert!(!newer("0.13.0", "0.13.1"));
-        assert!(!newer("garbage", "0.13.1"));
+        assert!(newer("0.25.0-netplay.24", "0.25.0-netplay.23"));
+        assert!(newer("0.25.0-netplay.100", "0.25.0-netplay.23"));
+        assert!(newer("v0.26.0-netplay.1", "0.25.0-netplay.23"));
+        assert!(newer("0.13.10-netplay.1", "0.13.9-netplay.1"));
+        assert!(!newer("0.25.0-netplay.23", "0.25.0-netplay.23"));
+        assert!(!newer("0.25.0-netplay.19", "0.25.0-netplay.23"));
+        assert!(!newer("garbage", "0.25.0-netplay.23"));
+    }
+
+    #[test]
+    fn the_original_romp_is_never_offered() {
+        // What builds up to netplay.23 saved, from when they asked the original project.
+        let saved = r#"{"checked_at":1,"latest":{"version":"0.26.0","page":"p","download":"d",
+            "file":"RomP-0.26.0-x86_64.AppImage","digest":"sha256:ab"}}"#;
+        let state = State::from_json(Some(saved));
+        assert_eq!(state.available(&current_version()), None);
+        assert_eq!(state.offer(&current_version()), None);
+        assert!(RELEASES.contains("/rhellxt/RomP-Netplay/"));
+    }
+
+    #[test]
+    fn the_newest_release_wins_over_drafts_and_other_tags() {
+        let mut draft = github("v0.25.0-netplay.30", &[]);
+        draft.draft = true;
+        let found = newest(vec![
+            github("nightly", &[]),
+            github("v0.25.0-netplay.9", &[]),
+            draft,
+            github("v0.25.0-netplay.24", &[]),
+            github("v0.99.0", &[]),
+        ]);
+        assert_eq!(found.unwrap().tag_name, "v0.25.0-netplay.24");
+        assert!(newest(vec![github("nightly", &[])]).is_none());
     }
 
     #[test]
     fn each_platform_gets_its_own_download() {
         let pick = |platform| {
-            release_from(github("v0.13.1", &ALL_FILES), platform)
+            release_from(github("v0.13.1-netplay.2", &ALL_FILES), platform)
                 .unwrap()
                 .download
                 .unwrap()
         };
-        assert!(pick(Platform::MacOs).ends_with("/RomP-0.13.1-macos-arm64.zip"));
-        assert!(pick(Platform::Windows).ends_with("/RomP-0.13.1-windows-x86_64.zip"));
-        assert!(pick(Platform::AppImage).ends_with("/RomP-0.13.1-x86_64.AppImage"));
-        assert!(pick(Platform::Linux).ends_with("/RomP-0.13.1-linux-x86_64.tar.gz"));
-        assert!(pick(Platform::Deb).ends_with("/RomP-0.13.1-x86_64.deb"));
-        assert!(pick(Platform::Rpm).ends_with("/RomP-0.13.1-x86_64.rpm"));
+        assert!(pick(Platform::MacOs).ends_with("/RomP-0.13.1-netplay.2-macos-arm64.zip"));
+        assert!(pick(Platform::Windows).ends_with("/RomP-0.13.1-netplay.2-windows-x86_64.zip"));
+        assert!(pick(Platform::AppImage).ends_with("/RomP-0.13.1-netplay.2-x86_64.AppImage"));
+        assert!(pick(Platform::Linux).ends_with("/RomP-0.13.1-netplay.2-linux-x86_64.tar.gz"));
+        assert!(pick(Platform::Deb).ends_with("/RomP-0.13.1-netplay.2-x86_64.deb"));
+        assert!(pick(Platform::Rpm).ends_with("/RomP-0.13.1-netplay.2-x86_64.rpm"));
     }
 
     #[test]
     fn a_release_names_its_file_and_githubs_checksum() {
-        let mut found = github("v0.13.1", &ALL_FILES);
+        let mut found = github("v0.13.1-netplay.2", &ALL_FILES);
         for asset in &mut found.assets {
             asset.digest = Some(format!("sha256:{}", asset.name.len()));
         }
         let release = release_from(found, Platform::Windows).unwrap();
         assert_eq!(
             release.file.as_deref(),
-            Some("RomP-0.13.1-windows-x86_64.zip")
+            Some("RomP-0.13.1-netplay.2-windows-x86_64.zip")
         );
-        assert_eq!(release.digest.as_deref(), Some("sha256:30"));
+        assert_eq!(release.digest.as_deref(), Some("sha256:40"));
     }
 
     #[test]
@@ -308,7 +362,7 @@ mod tests {
 
     #[test]
     fn only_a_release_with_its_file_and_checksum_installs() {
-        let mut found = release("0.31.0");
+        let mut found = release("0.31.0-netplay.1");
         assert!(!found.installable());
         found.download = Some("https://example.com/RomP.zip".into());
         found.file = Some("RomP.zip".into());
@@ -369,11 +423,11 @@ mod tests {
 
     #[test]
     fn a_release_without_this_computers_file_still_links_its_page() {
-        let found = release_from(github("v0.14.0", &[]), Platform::MacOs).unwrap();
-        assert_eq!(found.version, "0.14.0");
+        let found = release_from(github("v0.14.0-netplay.1", &[]), Platform::MacOs).unwrap();
+        assert_eq!(found.version, "0.14.0-netplay.1");
         assert_eq!(
             found.page,
-            "https://github.com/RompEmu/RomP/releases/tag/v0.14.0"
+            "https://github.com/rhellxt/RomP-Netplay/releases/tag/v0.14.0-netplay.1"
         );
         assert_eq!(found.download, None);
     }
@@ -401,25 +455,34 @@ mod tests {
     #[test]
     fn offers_only_a_newer_release_that_wasnt_skipped() {
         let mut state = State {
-            latest: Some(release("0.14.0")),
+            latest: Some(release("0.14.0-netplay.1")),
             ..State::default()
         };
-        assert_eq!(state.offer("0.13.1"), Some(&release("0.14.0")));
-        assert_eq!(state.offer("0.14.0"), None);
-        assert_eq!(state.offer("0.15.0"), None);
-        state.skipped = Some("0.14.0".into());
-        assert_eq!(state.offer("0.13.1"), None);
-        assert_eq!(state.available("0.13.1"), Some(&release("0.14.0")));
-        assert_eq!(state.available("0.14.0"), None);
-        state.latest = Some(release("0.14.1"));
-        assert_eq!(state.offer("0.13.1"), Some(&release("0.14.1")));
+        assert_eq!(
+            state.offer("0.13.1-netplay.1"),
+            Some(&release("0.14.0-netplay.1"))
+        );
+        assert_eq!(state.offer("0.14.0-netplay.1"), None);
+        assert_eq!(state.offer("0.15.0-netplay.1"), None);
+        state.skipped = Some("0.14.0-netplay.1".into());
+        assert_eq!(state.offer("0.13.1-netplay.1"), None);
+        assert_eq!(
+            state.available("0.13.1-netplay.1"),
+            Some(&release("0.14.0-netplay.1"))
+        );
+        assert_eq!(state.available("0.14.0-netplay.1"), None);
+        state.latest = Some(release("0.14.1-netplay.1"));
+        assert_eq!(
+            state.offer("0.13.1-netplay.1"),
+            Some(&release("0.14.1-netplay.1"))
+        );
     }
 
     #[test]
     fn state_round_trips_and_bad_json_starts_over() {
         let state = State {
             checked_at: 42,
-            latest: Some(release("0.14.0")),
+            latest: Some(release("0.14.0-netplay.1")),
             skipped: Some("0.13.9".into()),
         };
         assert_eq!(State::from_json(Some(&state.to_json())), state);
@@ -429,42 +492,44 @@ mod tests {
 
     #[test]
     fn this_build_reports_its_own_version() {
-        assert_eq!(current_version(), env!("CARGO_PKG_VERSION"));
+        let current = current_version();
+        assert!(current.starts_with(env!("CARGO_PKG_VERSION")));
+        assert!(version(&current).is_some(), "{current} can't be compared");
     }
 
     #[tokio::test]
-    async fn reads_githubs_latest_release() {
+    async fn reads_the_newest_release_from_githubs_list() {
         use wiremock::matchers::{header, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
         let body = serde_json::json!({
-            "tag_name": "v0.13.1",
-            "html_url": "https://github.com/RompEmu/RomP/releases/tag/v0.13.1",
-            "prerelease": false,
+            "tag_name": "v0.13.1-netplay.2",
+            "html_url": "https://github.com/rhellxt/RomP-Netplay/releases/tag/v0.13.1-netplay.2",
+            "prerelease": true,
             "draft": false,
             "assets": ALL_FILES.iter().map(|name| serde_json::json!({
                 "name": name,
-                "browser_download_url": format!("https://github.com/RompEmu/RomP/releases/download/v0.13.1/{name}"),
+                "browser_download_url": format!("https://github.com/rhellxt/RomP-Netplay/releases/download/v0.13.1-netplay.2/{name}"),
                 "digest": "sha256:00",
             })).collect::<Vec<_>>(),
         });
         Mock::given(method("GET"))
-            .and(path("/latest"))
+            .and(path("/releases"))
             .and(header("accept", "application/vnd.github+json"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([body])))
             .mount(&server)
             .await;
         let found = latest(
             &reqwest::Client::new(),
-            &format!("{}/latest", server.uri()),
+            &format!("{}/releases", server.uri()),
             Platform::Windows,
         )
         .await
         .unwrap();
-        assert_eq!(found.version, "0.13.1");
+        assert_eq!(found.version, "0.13.1-netplay.2");
         assert_eq!(
             found.download.as_deref(),
-            Some("https://github.com/RompEmu/RomP/releases/download/v0.13.1/RomP-0.13.1-windows-x86_64.zip")
+            Some("https://github.com/rhellxt/RomP-Netplay/releases/download/v0.13.1-netplay.2/RomP-0.13.1-netplay.2-windows-x86_64.zip")
         );
     }
 

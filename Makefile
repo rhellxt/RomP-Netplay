@@ -35,8 +35,9 @@ LINUX_TAR := $(DIST)/$(LINUX_NAME).tar.gz
 APPDIR := $(DIST)/RomP.AppDir
 APPIMAGE := $(DIST)/RomP-$(APPIMAGE_TAG)-$(ARCH).AppImage
 # For AppImageUpdate and the like: nightlies follow the nightly release, releases the latest one.
-APPIMAGE_CHANNEL := $(if $(filter nightly,$(RELEASE)),nightly,latest)
-APPIMAGE_UPDATE := gh-releases-zsync|RompEmu|RomP|$(APPIMAGE_CHANNEL)|RomP-*-$(ARCH).AppImage.zsync
+# Netplay releases are pre-releases, which plain "latest" leaves out.
+APPIMAGE_CHANNEL := $(if $(filter nightly,$(RELEASE)),nightly,latest-all)
+APPIMAGE_UPDATE := gh-releases-zsync|rhellxt|RomP-Netplay|$(APPIMAGE_CHANNEL)|RomP-*-$(ARCH).AppImage.zsync
 # winit loads these when it starts on X11 and panics without them, and minimal installs
 # don't have libxkbcommon-x11, so the AppImage brings them. None is on AppImage's excludelist.
 LINUX_LIBDIR := /usr/lib/x86_64-linux-gnu
