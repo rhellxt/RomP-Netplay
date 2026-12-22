@@ -257,14 +257,14 @@ component GameMenu inherits Rectangle {
     background: Theme.scrim;
     TouchArea { }
     HorizontalLayout {
-        width: root.netplay-hosting ? min(parent.width - 32px, 680px) : 360px;
+        width: root.netplay-hosting ? min(parent.width - 32px, 740px) : 410px;
         height: menu.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         spacing: 12px;
 
         Rectangle {
-            width: 360px;
+            width: 410px;
             height: menu.preferred-height;
             background: Theme.surface-raised;
             border-radius: 16px;
@@ -321,20 +321,21 @@ component GameMenu inherits Rectangle {
                     resume-touch := TouchArea { clicked => { root.resume(); } }
                     Row {
                         cross-axis-alignment: CrossAxisAlignment.center;
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        spacing: 12px;
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 8px;
                         Image {
                             source: @image-url("icons/play.svg");
-                            width: 18px;
-                            height: 18px;
+                            width: 16px;
+                            height: 16px;
                             colorize: Theme.accent-foreground;
                         }
                         Text { horizontal-alignment: Locale.start;
                             text: @tr("Resume");
                             vertical-alignment: center;
                             horizontal-stretch: 1;
-                            font-size: Theme.font-body-large;
+                            overflow: elide;
+                            font-size: Theme.font-body;
                             font-weight: 700;
                             color: Theme.accent-foreground;
                         }
@@ -770,6 +771,11 @@ export component GameWindow inherits Window {
     in property <bool> netplay-ffmpeg-missing;
     in property <bool> netplay-ffmpeg-installing;
     in property <string> netplay-ffmpeg-note;
+    in property <bool> netplay-mic-enabled: false;
+    in property <string> netplay-mic-label: "System default";
+    in property <int> netplay-mic-volume: 100;
+    in property <string> netplay-mic-gate-label: "Medium";
+    in property <[string]> netplay-speakers;
     callback open-netplay();
     callback close-netplay();
     callback start-netplay-host(string, int, int, string);
@@ -777,6 +783,10 @@ export component GameWindow inherits Window {
     callback set-netplay-quality(int);
     callback send-netplay-chat(string);
     callback install-netplay-ffmpeg();
+    callback toggle-netplay-mic();
+    callback step-netplay-mic(int);
+    callback step-netplay-mic-volume(int);
+    callback step-netplay-mic-gate(int);
     callback key-event(string, bool, bool, KeyboardModifiers) -> bool;
     callback pointer(float, float, bool);
     callback focus-lost();
@@ -1087,14 +1097,14 @@ export component GameWindow inherits Window {
             if !achievement-column.top && root.toast-title != "": AchievementToast { title: root.toast-title; detail: root.toast-detail; badge: root.toast-badge; has-badge: root.toast-has-badge; }
         }
 
-        if root.netplay-hosting && !root.menu-open && !root.netplay-open && ((root.netplay-show-stats && root.netplay-stats-text != "") || root.netplay-chat-toasts.length > 0): VerticalLayout {
+        if root.netplay-hosting && ((root.netplay-show-stats && !root.menu-open && !root.netplay-open && root.netplay-stats-text != "") || root.netplay-speakers.length > 0 || (!root.menu-open && !root.netplay-open && root.netplay-chat-toasts.length > 0)): VerticalLayout {
             x: 16px;
             y: 16px;
             width: min(parent.width - 32px, 460px);
             height: self.preferred-height;
             spacing: 6px;
             alignment: start;
-            if root.netplay-show-stats && root.netplay-stats-text != "": Rectangle {
+            if !root.menu-open && !root.netplay-open && root.netplay-show-stats && root.netplay-stats-text != "": Rectangle {
                 height: np-stats-txt.preferred-height + 12px;
                 border-radius: 8px;
                 background: Theme.scrim-strong;
@@ -1111,21 +1121,59 @@ export component GameWindow inherits Window {
                     wrap: word-wrap;
                 }
             }
-            for line in root.netplay-chat-toasts: Rectangle {
-                height: np-toast-txt.preferred-height + 12px;
-                border-radius: 8px;
-                background: Theme.scrim-strong;
-                border-width: 1px;
-                border-color: Theme.border-subtle;
-                np-toast-txt := Text {
-                    x: 10px;
-                    y: 6px;
-                    width: parent.width - 20px;
-                    horizontal-alignment: Locale.start;
-                    text: line;
-                    color: Theme.text-strong;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
+            for sp in root.netplay-speakers: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: sp-row.preferred-width + 18px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #0c1220d8;
+                    border-width: 1px;
+                    border-color: #22c55e88;
+                    sp-row := HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 6px;
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: #22c55e;
+                            }
+                        }
+                        Text {
+                            text: sp;
+                            color: #f1f5f9;
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            if !root.menu-open && !root.netplay-open: VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+                for line in root.netplay-chat-toasts: Rectangle {
+                    height: np-toast-txt.preferred-height + 12px;
+                    border-radius: 8px;
+                    background: Theme.scrim-strong;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    np-toast-txt := Text {
+                        x: 10px;
+                        y: 6px;
+                        width: parent.width - 20px;
+                        horizontal-alignment: Locale.start;
+                        text: line;
+                        color: Theme.text-strong;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }
@@ -1220,7 +1268,7 @@ export component GameWindow inherits Window {
         TouchArea { }
         Rectangle {
             width: min(parent.width - 32px, 460px);
-            height: min(parent.height - 48px, root.netplay-hosting ? 500px : 460px);
+            height: min(parent.height - 40px, root.netplay-hosting ? 620px : 460px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface-raised;
@@ -1344,6 +1392,42 @@ export component GameWindow inherits Window {
                             root.netplay-quality = max(0, min(2, root.netplay-quality + d));
                             root.set-netplay-quality(root.netplay-quality);
                         }
+                    }
+                    MenuDivider { }
+                    Row {
+                        spacing: 8px;
+                        Text {
+                            horizontal-alignment: Locale.start;
+                            text: @tr("Voice chat");
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            color: Theme.text-strong;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: root.netplay-mic-enabled ? @tr("Mic: On") : @tr("Mic: Off");
+                            primary: root.netplay-mic-enabled;
+                            clicked => { root.toggle-netplay-mic(); }
+                        }
+                    }
+                    Stepper {
+                        label: @tr("Microphone");
+                        value: root.netplay-mic-label;
+                        focused: false;
+                        step(d) => { root.step-netplay-mic(d); }
+                    }
+                    Stepper {
+                        label: @tr("Mic volume");
+                        value: root.netplay-mic-volume + "%";
+                        focused: false;
+                        step(d) => { root.step-netplay-mic-volume(d); }
+                    }
+                    Stepper {
+                        label: @tr("Noise gate");
+                        value: root.netplay-mic-gate-label;
+                        focused: false;
+                        step(d) => { root.step-netplay-mic-gate(d); }
                     }
                     MenuDivider { }
                     Text { horizontal-alignment: Locale.start; text: @tr("Room chat"); font-size: Theme.font-small; font-weight: 600; color: Theme.text-strong; }

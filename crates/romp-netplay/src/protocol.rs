@@ -246,6 +246,7 @@ pub enum IceUrls {
 /// Room chat message carried over Socket.IO `data-message` (compatible with EmulatorJS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
+    pub from: String,
     pub player_name: String,
     pub message: String,
 }
@@ -258,6 +259,12 @@ impl ChatMessage {
         if message.is_empty() {
             return None;
         }
+        let from = obj
+            .get("from")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
         let player_name = obj
             .get("player_name")
             .and_then(serde_json::Value::as_str)
@@ -266,6 +273,7 @@ impl ChatMessage {
             .unwrap_or("Player")
             .to_string();
         Some(Self {
+            from,
             player_name,
             message: message.to_string(),
         })

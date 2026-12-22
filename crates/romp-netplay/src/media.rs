@@ -1003,6 +1003,65 @@ impl AudioDecoder {
     }
 }
 
+/// Encodes 48 kHz mono `i16` microphone samples into 20 ms VoIP Opus packets (~24 kbps).
+pub struct VoiceEncoder {
+    encoder: OpusEncoder,
+    packet_buf: [u8; 1024],
+}
+
+impl VoiceEncoder {
+    pub fn new() -> Result<Self> {
+        let mut encoder = OpusEncoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip)
+            .map_err(|e| Error::Protocol(format!("init Opus voice encoder: {e}")))?;
+        if let Some(bps) = std::num::NonZeroU32::new(24_000) {
+            encoder.set_bitrate(Bitrate::BitsPerSecond(bps));
+        }
+        Ok(Self {
+            encoder,
+            packet_buf: [0u8; 1024],
+        })
+    }
+
+    /// Encodes `OPUS_FRAME_SAMPLES_PER_CHANNEL` (960) mono 48 kHz `i16` samples into one Opus packet.
+    pub fn encode_mono_20ms(&mut self, pcm: &[i16]) -> Result<Vec<u8>> {
+        if pcm.len() < OPUS_FRAME_SAMPLES_PER_CHANNEL {
+            return Ok(Vec::new());
+        }
+        let len = self
+            .encoder
+            .encode_i16(
+                &pcm[..OPUS_FRAME_SAMPLES_PER_CHANNEL],
+                OPUS_FRAME_SAMPLES_PER_CHANNEL,
+                &mut self.packet_buf,
+            )
+            .map_err(|e| Error::Protocol(format!("encode Opus voice frame: {e}")))?;
+        Ok(self.packet_buf[..len].to_vec())
+    }
+}
+
+/// Decodes 20 ms VoIP Opus packets into 48 kHz mono `i16` samples.
+pub struct VoiceDecoder {
+    decoder: OpusDecoder,
+}
+
+impl VoiceDecoder {
+    pub fn new() -> Result<Self> {
+        let decoder = OpusDecoder::new(SampleRate::Hz48000, Channels::Mono)
+            .map_err(|e| Error::Protocol(format!("init Opus voice decoder: {e}")))?;
+        Ok(Self { decoder })
+    }
+
+    pub fn decode_mono(&mut self, opus: &[u8]) -> Result<Vec<i16>> {
+        let mut out = vec![0i16; 5760];
+        let samples = self
+            .decoder
+            .decode_i16(opus, 5760, &mut out)
+            .map_err(|e| Error::Protocol(format!("decode Opus voice frame: {e}")))?;
+        out.truncate(samples);
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

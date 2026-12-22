@@ -1,7 +1,7 @@
 //! Netplay signaling, room discovery, and input protocol for RomM / EmulatorJS crossplay.
 
 /// Build version tag for the RomP Netplay fork (incremented on every AppImage release build).
-pub const NETPLAY_VERSION: &str = "netplay.21";
+pub const NETPLAY_VERSION: &str = "netplay.23";
 
 pub mod error;
 pub mod guest;
@@ -19,7 +19,8 @@ pub use host::{HostConfig, HostEvent, NetplayHost};
 pub use input::{diff_pad_state, DataChannelMessage, InputEvent, RemotePadTracker};
 pub use media::{
     detect_video_encoder, is_ffmpeg_available, refresh_video_encoder, set_ffmpeg_path,
-    DecodedVideoFrame, EncoderInfo, StreamQuality,
+    DecodedVideoFrame, EncoderInfo, StreamQuality, VoiceDecoder, VoiceEncoder,
+    OPUS_FRAME_SAMPLES_PER_CHANNEL,
 };
 pub use protocol::{
     ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerInfo,

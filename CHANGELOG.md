@@ -4,6 +4,25 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.25.0-netplay.23] - 2026-12-22
+
+> **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.
+
+### Added
+
+- **Voice chat** between RomP Host and Guests (Opus over a dedicated `"voice"` DataChannel) and between RomP and browsers (dedicated sendrecv WebRTC audio track): mic on/off (starts off), microphone selector, mic volume (20%–150%) and noise gate (Low / Medium / High).
+- **Speaking overlay** (top-left, stacked below stats and above chat toasts) showing `P1 name`, `P2 name`… while someone talks.
+- **Player slot tags in chat** (`P1 name: message`) in RomP Host, RomP Guest and the browser lobby.
+- **"Host ended the stream" screen** with a *Leave Room* button for RomP Guests and browser players, instead of freezing on the last frame.
+- Browser Netplay lobby (stock-RomM patch): voice chat controls, speaking overlay and host-ended detection.
+- **1-click FFmpeg download** on Windows for GPU encoding, and screensaver/sleep inhibition while playing on Linux, Windows and macOS.
+
+### Changed
+
+- Opening the game menu (or chat) no longer pauses the game, in single player as well as Netplay. Use **Pause** to pause manually.
+- Guests start at 20% volume.
+- The game menu is wider so *Resume / Pause / Restart* fit in every language.
+
 ## [0.25.0-netplay.19] - 2026-12-21
 
 > **Prototype / Early Testing Release:** RomP Netplay is an active fork of [RomP](https://github.com/RompEmu/RomP) focused on native WebRTC streaming Netplay integrated with [RomM](https://romm.app). Features and UI are still under active development and testing.

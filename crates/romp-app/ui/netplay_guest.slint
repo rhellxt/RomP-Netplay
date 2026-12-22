@@ -10,10 +10,16 @@ export component NetplayGuestWindow inherits Window {
     in property <string> players-text: "";
     in property <string> error-text: "";
     in property <bool> has-video: false;
+    in property <bool> host-ended: false;
     in property <bool> muted: false;
     in-out property <int> volume: 20;
     in-out property <bool> show-stats: false;
     in-out property <bool> menu-open: false;
+    in property <bool> mic-enabled: false;
+    in property <string> mic-label: "System default";
+    in property <int> mic-volume: 100;
+    in property <string> mic-gate-label: "Medium";
+    in property <[string]> speakers;
     in property <[string]> chat-messages;
     in property <[string]> chat-toasts;
     in-out property <string> chat-input: "";
@@ -26,6 +32,10 @@ export component NetplayGuestWindow inherits Window {
     callback toggle-fullscreen();
     callback send-chat(string);
     callback leave-room();
+    callback toggle-mic();
+    callback step-mic(int);
+    callback step-mic-volume(int);
+    callback step-mic-gate(int);
 
     title: root.window-title;
     icon: @image-url("icons/app-icon.png");
@@ -67,8 +77,8 @@ export component NetplayGuestWindow inherits Window {
             visible: root.has-video;
         }
 
-        // Top-left HUD stack: optional live stats pill + floating auto-expiring chat messages
-        if root.has-video && ((root.show-stats && root.stats-text != "") || (!root.menu-open && root.chat-toasts.length > 0)): VerticalLayout {
+        // Top-left HUD stack: optional live stats pill + Discord-style speaking pills + floating chat toasts
+        if root.has-video && !root.host-ended && ((root.show-stats && root.stats-text != "") || root.speakers.length > 0 || (!root.menu-open && root.chat-toasts.length > 0)): VerticalLayout {
             x: 12px;
             y: 12px;
             width: min(parent.width - 24px, 360px);
@@ -98,6 +108,45 @@ export component NetplayGuestWindow inherits Window {
                 }
             }
 
+            for sp in root.speakers: HorizontalLayout {
+                alignment: start;
+
+                Rectangle {
+                    width: gsp-row.preferred-width + 18px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #0c1220d8;
+                    border-width: 1px;
+                    border-color: #22c55e88;
+
+                    gsp-row := HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 6px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: #22c55e;
+                            }
+                        }
+
+                        Text {
+                            text: sp;
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            color: #f1f5f9;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
             if !root.menu-open: VerticalLayout {
                 spacing: 6px;
                 alignment: start;
@@ -122,7 +171,7 @@ export component NetplayGuestWindow inherits Window {
             }
         }
 
-        if !root.has-video: Rectangle {
+        if !root.has-video || root.host-ended: Rectangle {
             width: 100%;
             height: 100%;
             background: #0d0f14;
@@ -133,7 +182,7 @@ export component NetplayGuestWindow inherits Window {
                 padding: 28px;
 
                 Text {
-                    text: root.room-name != "" ? root.room-name : @tr("Netplay");
+                    text: root.host-ended ? @tr("Stream ended") : (root.room-name != "" ? root.room-name : @tr("Netplay"));
                     font-size: Theme.font-title;
                     font-weight: 700;
                     color: Theme.text;
@@ -143,7 +192,7 @@ export component NetplayGuestWindow inherits Window {
                 Text {
                     text: root.status-text;
                     font-size: Theme.font-body;
-                    color: Theme.text-muted;
+                    color: root.host-ended ? Theme.text : Theme.text-muted;
                     horizontal-alignment: center;
                 }
 
@@ -161,6 +210,7 @@ export component NetplayGuestWindow inherits Window {
 
                     Button {
                         text: @tr("Leave Room");
+                        primary: root.host-ended;
                         clicked => {
                             root.leave-room();
                         }
@@ -175,8 +225,8 @@ export component NetplayGuestWindow inherits Window {
             background: #000000aa;
 
             Rectangle {
-                width: min(parent.width - 48px, 460px);
-                height: min(parent.height - 48px, 510px);
+                width: min(parent.width - 48px, 480px);
+                height: min(parent.height - 32px, 640px);
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 border-radius: Theme.radius-large;
@@ -312,6 +362,115 @@ export component NetplayGuestWindow inherits Window {
                             width: 38px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
+                        }
+                    }
+
+                    // Voice chat controls
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: @tr("Voice chat");
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        Button {
+                            text: root.mic-enabled ? @tr("Mic: On") : @tr("Mic: Off");
+                            primary: root.mic-enabled;
+                            clicked => {
+                                root.toggle-mic();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            text: @tr("Microphone");
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "‹";
+                            clicked => { root.step-mic(-1); }
+                        }
+
+                        Text {
+                            text: root.mic-label;
+                            font-size: Theme.font-small;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Button {
+                            text: "›";
+                            clicked => { root.step-mic(1); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: @tr("Mic volume");
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "‹";
+                            clicked => { root.step-mic-volume(-1); }
+                        }
+
+                        Text {
+                            text: root.mic-volume + "%";
+                            font-size: Theme.font-small;
+                            color: Theme.text;
+                            min-width: 42px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "›";
+                            clicked => { root.step-mic-volume(1); }
+                        }
+
+                        Text {
+                            text: @tr("Noise gate");
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "‹";
+                            clicked => { root.step-mic-gate(-1); }
+                        }
+
+                        Text {
+                            text: root.mic-gate-label;
+                            font-size: Theme.font-small;
+                            color: Theme.text;
+                            min-width: 54px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "›";
+                            clicked => { root.step-mic-gate(1); }
                         }
                     }
 

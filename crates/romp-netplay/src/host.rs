@@ -46,9 +46,11 @@ use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndicat
 use webrtc::rtp_transceiver::rtp_codec::{
     RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType,
 };
-use webrtc::rtp_transceiver::RTCPFeedback;
+use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
+use webrtc::rtp_transceiver::{RTCPFeedback, RTCRtpTransceiverInit};
 use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 use webrtc::track::track_local::TrackLocal;
+use webrtc::track::track_remote::TrackRemote;
 
 const DEFAULT_STUN_SERVERS: &[&str] = &[
     "stun:stun.l.google.com:19302",
@@ -92,7 +94,15 @@ pub enum HostEvent {
         label: String,
         hw: bool,
     },
-    Chat(ChatMessage),
+    Chat {
+        slot: Option<u8>,
+        message: ChatMessage,
+    },
+    VoicePacket {
+        slot: u8,
+        player_name: String,
+        opus: Vec<u8>,
+    },
     Error(String),
     Stopped,
 }
@@ -158,6 +168,7 @@ pub struct NetplayHost {
     quality: Arc<AtomicU8>,
     audio_reader: Arc<AudioReader>,
     chat_tx: mpsc::UnboundedSender<String>,
+    voice_tx: mpsc::UnboundedSender<Vec<u8>>,
     shutdown_tx: Option<mpsc::UnboundedSender<()>>,
     video_thread: Option<std::thread::JoinHandle<()>>,
     audio_thread: Option<std::thread::JoinHandle<()>>,
@@ -176,6 +187,7 @@ impl NetplayHost {
         let keyframe_flag = Arc::new(AtomicBool::new(true));
         let has_peers = Arc::new(AtomicBool::new(false));
         let (chat_tx, chat_rx) = mpsc::unbounded_channel();
+        let (voice_tx, voice_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
         let quality = Arc::new(AtomicU8::new(quality_to_u8(config.quality)));
 
@@ -264,6 +276,7 @@ impl NetplayHost {
                 task_peers,
                 task_enc_info,
                 chat_rx,
+                voice_rx,
                 shutdown_rx,
                 Arc::clone(&on_event),
             )
@@ -283,6 +296,7 @@ impl NetplayHost {
             quality,
             audio_reader,
             chat_tx,
+            voice_tx,
             shutdown_tx: Some(shutdown_tx),
             video_thread,
             audio_thread,
@@ -301,6 +315,13 @@ impl NetplayHost {
         let trimmed = message.trim();
         if !trimmed.is_empty() && !self.stop_flag.load(Ordering::Relaxed) {
             let _ = self.chat_tx.send(trimmed.to_string());
+        }
+    }
+
+    /// Broadcasts one 20 ms mono Opus voice packet from the Host (`P1`) to all guests.
+    pub fn send_voice(&self, opus: Vec<u8>) {
+        if !self.stop_flag.load(Ordering::Relaxed) && !opus.is_empty() {
+            let _ = self.voice_tx.send(opus);
         }
     }
 
@@ -472,6 +493,8 @@ fn audio_encode_loop(
 struct PeerEntry {
     pc: Arc<RTCPeerConnection>,
     dc: Arc<RTCDataChannel>,
+    voice_dc: Arc<RTCDataChannel>,
+    voice_track: Arc<TrackLocalStaticSample>,
     pending_candidates: Vec<RTCIceCandidateInit>,
     remote_desc_set: bool,
     port: Option<u8>,
@@ -486,6 +509,7 @@ async fn run_host(
     has_peers: Arc<AtomicBool>,
     encoder_info: Arc<Mutex<EncoderInfo>>,
     mut chat_rx: mpsc::UnboundedReceiver<String>,
+    mut voice_rx: mpsc::UnboundedReceiver<Vec<u8>>,
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> Result<()> {
@@ -528,6 +552,8 @@ async fn run_host(
     let tracker = Arc::new(Mutex::new(RemotePadTracker::new()));
     let mut peers: HashMap<String, PeerEntry> = HashMap::new();
     let mut current_roster = PlayerRoster::default();
+    let (guest_voice_tx, mut guest_voice_rx) = mpsc::unbounded_channel::<(String, Vec<u8>)>();
+    let mut last_speaking_broadcast: HashMap<u8, Instant> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -539,6 +565,92 @@ async fn run_host(
                 let payload = ChatMessage::to_data_message(&user_id, &config.player_name, &text);
                 if let Err(err) = signaling.send_data_message(&payload) {
                     debug!(error = %err, "Failed to send host chat message");
+                }
+            }
+            Some(opus) = voice_rx.recv() => {
+                let mut pkt = Vec::with_capacity(1 + opus.len());
+                pkt.push(0u8);
+                pkt.extend_from_slice(&opus);
+                let dc_bytes = bytes::Bytes::from(pkt);
+                let sample = Sample {
+                    data: bytes::Bytes::from(opus),
+                    duration: Duration::from_millis(20),
+                    ..Default::default()
+                };
+                let notify = last_speaking_broadcast
+                    .get(&0u8)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(200));
+                let speaking_json = if notify {
+                    last_speaking_broadcast.insert(0u8, Instant::now());
+                    Some(
+                        serde_json::json!({
+                            "type": "voice-speaking",
+                            "slot": 0u8,
+                            "player_name": config.player_name,
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    None
+                };
+                for entry in peers.values() {
+                    let _ = entry.voice_dc.send(&dc_bytes).await;
+                    let _ = entry.voice_track.write_sample(&sample).await;
+                    if let Some(ref json) = speaking_json {
+                        let _ = entry.dc.send_text(json.clone()).await;
+                    }
+                }
+            }
+            Some((sender_sid, opus)) = guest_voice_rx.recv() => {
+                let slot = peers
+                    .get(&sender_sid)
+                    .and_then(|e| e.port)
+                    .or_else(|| current_roster.index_of_socket(&sender_sid))
+                    .unwrap_or(1);
+                let player_name = current_roster
+                    .entries()
+                    .iter()
+                    .find(|(_, info)| info.socket_id == sender_sid)
+                    .map(|(_, info)| info.player_name.clone())
+                    .unwrap_or_else(|| format!("P{}", slot + 1));
+                on_event(HostEvent::VoicePacket {
+                    slot,
+                    player_name: player_name.clone(),
+                    opus: opus.clone(),
+                });
+                let mut pkt = Vec::with_capacity(1 + opus.len());
+                pkt.push(slot);
+                pkt.extend_from_slice(&opus);
+                let dc_bytes = bytes::Bytes::from(pkt);
+                let sample = Sample {
+                    data: bytes::Bytes::from(opus),
+                    duration: Duration::from_millis(20),
+                    ..Default::default()
+                };
+                let notify = last_speaking_broadcast
+                    .get(&slot)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(200));
+                let speaking_json = if notify {
+                    last_speaking_broadcast.insert(slot, Instant::now());
+                    Some(
+                        serde_json::json!({
+                            "type": "voice-speaking",
+                            "slot": slot,
+                            "player_name": player_name,
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    None
+                };
+                for (sid, entry) in &peers {
+                    if sid != &sender_sid {
+                        let _ = entry.voice_dc.send(&dc_bytes).await;
+                        let _ = entry.voice_track.write_sample(&sample).await;
+                        if let Some(ref json) = speaking_json {
+                            let _ = entry.dc.send_text(json.clone()).await;
+                        }
+                    }
                 }
             }
             ev = events.recv() => {
@@ -558,6 +670,7 @@ async fn run_host(
                             &keyframe_flag,
                             &has_peers,
                             &encoder_info,
+                            &guest_voice_tx,
                             &tracker,
                             &mut peers,
                             &on_event,
@@ -577,6 +690,7 @@ async fn run_host(
                             &keyframe_flag,
                             &has_peers,
                             &encoder_info,
+                            &guest_voice_tx,
                             &tracker,
                             &mut peers,
                             &on_event,
@@ -585,7 +699,17 @@ async fn run_host(
                     }
                     SignalingEvent::DataMessage(msg) => {
                         if let Some(chat) = ChatMessage::from_data_message(&msg) {
-                            on_event(HostEvent::Chat(chat));
+                            let slot = current_roster.index_of_user(&chat.from).or_else(|| {
+                                current_roster
+                                    .entries()
+                                    .iter()
+                                    .position(|(_, info)| info.player_name == chat.player_name)
+                                    .and_then(|i| u8::try_from(i).ok())
+                            });
+                            on_event(HostEvent::Chat {
+                                slot,
+                                message: chat,
+                            });
                         } else {
                             debug!("netplay data-message: {msg}");
                         }
@@ -599,11 +723,17 @@ async fn run_host(
         }
     }
 
-    // Notify all connected guests and close connections cleanly.
+    // Notify all connected guests first and allow SCTP to flush before closing PeerConnections.
     has_peers.store(false, Ordering::Release);
     let host_left = serde_json::to_string(&DataChannelMessage::host_left()).unwrap_or_default();
-    for (_, entry) in peers.drain() {
+    let drained: Vec<PeerEntry> = peers.drain().map(|(_, e)| e).collect();
+    for entry in &drained {
         let _ = entry.dc.send_text(host_left.clone()).await;
+    }
+    if !drained.is_empty() {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    for entry in drained {
         if let Some(port) = entry.port {
             if let Some((p, cleared)) = tracker.lock().expect("tracker lock").clear_port(port) {
                 on_event(HostEvent::RemotePad {
@@ -630,6 +760,7 @@ async fn handle_users_updated(
     keyframe_flag: &Arc<AtomicBool>,
     has_peers: &Arc<AtomicBool>,
     encoder_info: &Arc<Mutex<EncoderInfo>>,
+    guest_voice_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
     tracker: &Arc<Mutex<RemotePadTracker>>,
     peers: &mut HashMap<String, PeerEntry>,
     on_event: &Arc<dyn Fn(HostEvent) + Send + Sync>,
@@ -665,6 +796,7 @@ async fn handle_users_updated(
             Arc::clone(audio_track),
             Arc::clone(keyframe_flag),
             Arc::clone(encoder_info),
+            guest_voice_tx.clone(),
             Arc::clone(tracker),
             Arc::clone(on_event),
         )
@@ -722,6 +854,7 @@ async fn handle_incoming_signal(
     keyframe_flag: &Arc<AtomicBool>,
     has_peers: &Arc<AtomicBool>,
     encoder_info: &Arc<Mutex<EncoderInfo>>,
+    guest_voice_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
     tracker: &Arc<Mutex<RemotePadTracker>>,
     peers: &mut HashMap<String, PeerEntry>,
     on_event: &Arc<dyn Fn(HostEvent) + Send + Sync>,
@@ -744,6 +877,7 @@ async fn handle_incoming_signal(
             Arc::clone(audio_track),
             Arc::clone(keyframe_flag),
             Arc::clone(encoder_info),
+            guest_voice_tx.clone(),
             Arc::clone(tracker),
             Arc::clone(on_event),
         )
@@ -811,6 +945,7 @@ async fn create_peer_and_offer(
     audio_track: Arc<TrackLocalStaticSample>,
     keyframe_flag: Arc<AtomicBool>,
     encoder_info: Arc<Mutex<EncoderInfo>>,
+    guest_voice_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
     tracker: Arc<Mutex<RemotePadTracker>>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> Result<PeerEntry> {
@@ -833,6 +968,62 @@ async fn create_peer_and_offer(
         .add_track(Arc::clone(&audio_track) as Arc<dyn TrackLocal + Send + Sync>)
         .await
         .map_err(|e| Error::Protocol(format!("add audio track: {e}")))?;
+
+    // Per-peer sendrecv Opus voice track for browser WebRTC voice chat (no echo to sender).
+    let voice_track = Arc::new(TrackLocalStaticSample::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_OPUS.to_owned(),
+            clock_rate: 48_000,
+            channels: 2,
+            sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+            ..Default::default()
+        },
+        "voice".to_owned(),
+        "romp-voice".to_owned(),
+    ));
+    let voice_transceiver = pc
+        .add_transceiver_from_track(
+            Arc::clone(&voice_track) as Arc<dyn TrackLocal + Send + Sync>,
+            Some(RTCRtpTransceiverInit {
+                direction: RTCRtpTransceiverDirection::Sendrecv,
+                send_encodings: Vec::new(),
+            }),
+        )
+        .await
+        .map_err(|e| Error::Protocol(format!("add voice transceiver: {e}")))?;
+    let voice_sender = voice_transceiver.sender().await;
+
+    // Drain RTCP packets on voice sender as required by webrtc-rs interceptors.
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 1500];
+        while voice_sender.read(&mut buf).await.is_ok() {}
+    });
+
+    // Receive incoming browser microphone Opus RTP packets and feed them into the voice relay.
+    {
+        let sid = peer_sid.clone();
+        let tx = guest_voice_tx.clone();
+        pc.on_track(Box::new(
+            move |track: Arc<TrackRemote>, _receiver, _transceiver| {
+                let sid = sid.clone();
+                let tx = tx.clone();
+                Box::pin(async move {
+                    let mime = track.codec().capability.mime_type.to_lowercase();
+                    if !mime.contains("opus") {
+                        return;
+                    }
+                    tokio::spawn(async move {
+                        while let Ok((rtp, _)) = track.read_rtp().await {
+                            // Skip empty / 1–3 byte Opus DTX silence frames.
+                            if rtp.payload.len() > 3 {
+                                let _ = tx.send((sid.clone(), rtp.payload.to_vec()));
+                            }
+                        }
+                    });
+                })
+            },
+        ));
+    }
 
     // Drain RTCP packets on video sender and trigger immediate IDR keyframes on PLI/FIR.
     {
@@ -870,6 +1061,33 @@ async fn create_peer_and_offer(
         )
         .await
         .map_err(|e| Error::Protocol(format!("create inputs datachannel: {e}")))?;
+
+    // Create unordered, unreliable `"voice"` DataChannel for low-latency Opus voice chat.
+    let voice_dc = pc
+        .create_data_channel(
+            "voice",
+            Some(RTCDataChannelInit {
+                ordered: Some(false),
+                max_retransmits: Some(0),
+                ..Default::default()
+            }),
+        )
+        .await
+        .map_err(|e| Error::Protocol(format!("create voice datachannel: {e}")))?;
+
+    {
+        let sid = peer_sid.clone();
+        let tx = guest_voice_tx;
+        voice_dc.on_message(Box::new(move |msg: WebRtcDcMsg| {
+            let sid = sid.clone();
+            let tx = tx.clone();
+            Box::pin(async move {
+                if msg.data.len() >= 2 {
+                    let _ = tx.send((sid, msg.data[1..].to_vec()));
+                }
+            })
+        }));
+    }
 
     // Send host encoder info (GPU vs CPU) once the DataChannel opens.
     {
@@ -999,6 +1217,8 @@ async fn create_peer_and_offer(
     Ok(PeerEntry {
         pc,
         dc,
+        voice_dc,
+        voice_track,
         pending_candidates: Vec::new(),
         remote_desc_set: false,
         port: assigned_port,

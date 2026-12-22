@@ -67,6 +67,7 @@ mod sync;
 mod title_saves;
 mod updates;
 mod versions;
+mod voice;
 mod vulkan;
 mod whats_new;
 mod xemu;

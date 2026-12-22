@@ -86,7 +86,15 @@ pub enum GuestEvent {
         encoder: String,
         hw: bool,
     },
-    Chat(ChatMessage),
+    Chat {
+        slot: Option<u8>,
+        message: ChatMessage,
+    },
+    VoicePacket {
+        slot: u8,
+        player_name: String,
+        opus: Vec<u8>,
+    },
     HostLeft,
     Error(String),
     Stopped,
@@ -104,6 +112,7 @@ pub struct NetplayGuest {
     last_pad: Mutex<PadState>,
     input_tx: mpsc::UnboundedSender<InputEvent>,
     chat_tx: mpsc::UnboundedSender<String>,
+    voice_tx: mpsc::UnboundedSender<Vec<u8>>,
     shutdown_tx: Option<mpsc::UnboundedSender<()>>,
 }
 
@@ -121,6 +130,7 @@ impl NetplayGuest {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (input_tx, input_rx) = mpsc::unbounded_channel();
         let (chat_tx, chat_rx) = mpsc::unbounded_channel();
+        let (voice_tx, voice_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
 
         let stop_bg = stop_flag.clone();
@@ -137,6 +147,7 @@ impl NetplayGuest {
                 audio_bg,
                 input_rx,
                 chat_rx,
+                voice_rx,
                 shutdown_rx,
                 event_tx.clone(),
             )
@@ -158,6 +169,7 @@ impl NetplayGuest {
                 last_pad: Mutex::new(PadState::default()),
                 input_tx,
                 chat_tx,
+                voice_tx,
                 shutdown_tx: Some(shutdown_tx),
             },
             event_rx,
@@ -169,6 +181,13 @@ impl NetplayGuest {
         let trimmed = message.trim();
         if !trimmed.is_empty() && !self.stop_flag.load(Ordering::Relaxed) {
             let _ = self.chat_tx.send(trimmed.to_string());
+        }
+    }
+
+    /// Sends one 20 ms mono Opus voice packet to the Host over the `"voice"` DataChannel.
+    pub fn send_voice(&self, opus: Vec<u8>) {
+        if !self.stop_flag.load(Ordering::Relaxed) && !opus.is_empty() {
+            let _ = self.voice_tx.send(opus);
         }
     }
 
@@ -219,6 +238,8 @@ impl Drop for NetplayGuest {
 enum InternalMsg {
     SignalOut(OutgoingSignal),
     DataChannelOpen(Arc<RTCDataChannel>),
+    VoiceChannelOpen(Arc<RTCDataChannel>),
+    VoiceReceived(u8, Vec<u8>),
     HostLeft,
     HostInfo { encoder: String, hw: bool },
     ConnectionState(String),
@@ -233,6 +254,7 @@ async fn run_guest_loop(
     audio_queue: GuestAudioQueue,
     mut input_rx: mpsc::UnboundedReceiver<InputEvent>,
     mut chat_rx: mpsc::UnboundedReceiver<String>,
+    mut voice_rx: mpsc::UnboundedReceiver<Vec<u8>>,
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     event_tx: mpsc::UnboundedSender<GuestEvent>,
 ) -> Result<()> {
@@ -289,6 +311,9 @@ async fn run_guest_loop(
     let mut remote_desc_set = false;
     let mut pending_candidates: Vec<IceCandidate> = Vec::new();
     let mut input_dc: Option<Arc<RTCDataChannel>> = None;
+    let mut voice_dc: Option<Arc<RTCDataChannel>> = None;
+    let mut current_roster = initial_roster;
+    let mut was_connected = false;
     let mut offer_received = false;
 
     // Ask the Host to send an offer if none arrives shortly after joining.
@@ -324,6 +349,14 @@ async fn run_guest_loop(
                     debug!(error = %err, "Failed to send guest chat message");
                 }
             }
+            Some(opus) = voice_rx.recv() => {
+                if let Some(dc) = &voice_dc {
+                    let mut pkt = Vec::with_capacity(1 + opus.len());
+                    pkt.push(player_index_atomic.load(Ordering::Relaxed));
+                    pkt.extend_from_slice(&opus);
+                    let _ = dc.send(&bytes::Bytes::from(pkt)).await;
+                }
+            }
             Some(msg) = internal_rx.recv() => {
                 match msg {
                     InternalMsg::SignalOut(sig) => {
@@ -335,6 +368,22 @@ async fn run_guest_loop(
                         info!("Guest inputs DataChannel open");
                         input_dc = Some(dc);
                     }
+                    InternalMsg::VoiceChannelOpen(dc) => {
+                        info!("Guest voice DataChannel open");
+                        voice_dc = Some(dc);
+                    }
+                    InternalMsg::VoiceReceived(slot, opus) => {
+                        let player_name = current_roster
+                            .entries()
+                            .get(usize::from(slot))
+                            .map(|(_, info)| info.player_name.clone())
+                            .unwrap_or_else(|| format!("P{}", slot + 1));
+                        let _ = event_tx.send(GuestEvent::VoicePacket {
+                            slot,
+                            player_name,
+                            opus,
+                        });
+                    }
                     InternalMsg::HostLeft => {
                         info!("Host signaled host-left");
                         let _ = event_tx.send(GuestEvent::HostLeft);
@@ -344,7 +393,19 @@ async fn run_guest_loop(
                         let _ = event_tx.send(GuestEvent::HostInfo { encoder, hw });
                     }
                     InternalMsg::ConnectionState(state) => {
-                        let _ = event_tx.send(GuestEvent::ConnectionState(state));
+                        if state.eq_ignore_ascii_case("connected") {
+                            was_connected = true;
+                        }
+                        let _ = event_tx.send(GuestEvent::ConnectionState(state.clone()));
+                        if was_connected
+                            && matches!(
+                                state.to_ascii_lowercase().as_str(),
+                                "disconnected" | "failed" | "closed"
+                            )
+                        {
+                            let _ = event_tx.send(GuestEvent::HostLeft);
+                            break;
+                        }
                     }
                 }
             }
@@ -355,20 +416,29 @@ async fn run_guest_loop(
                 };
                 match ev {
                     SignalingEvent::UsersUpdated(roster) => {
-                        let idx = roster.index_of_user(&userid);
+                        let host_missing = host_sid.as_ref().is_some_and(|hsid| {
+                            !roster.entries().iter().any(|(_, info)| &info.socket_id == hsid)
+                        });
+                        current_roster = roster;
+                        let idx = current_roster.index_of_user(&userid);
                         if let Some(i) = idx {
                             player_index_atomic.store(i, Ordering::Relaxed);
                         }
                         if host_sid.is_none() {
-                            host_sid = roster
+                            host_sid = current_roster
                                 .entries()
                                 .first()
                                 .map(|(_, info)| info.socket_id.clone());
                         }
                         let _ = event_tx.send(GuestEvent::PlayersChanged {
                             player_index: idx,
-                            players: roster_names(&roster),
+                            players: roster_names(&current_roster),
                         });
+                        if host_missing {
+                            info!("Host left room roster");
+                            let _ = event_tx.send(GuestEvent::HostLeft);
+                            break;
+                        }
                     }
                     SignalingEvent::WebRtcSignal(IncomingSignal {
                         sender,
@@ -384,6 +454,7 @@ async fn run_guest_loop(
                             let _ = old_pc.close().await;
                         }
                         input_dc = None;
+                        voice_dc = None;
 
                         let new_pc = Arc::new(
                             api.new_peer_connection(rtc_config.clone())
@@ -443,7 +514,17 @@ async fn run_guest_loop(
                     }
                     SignalingEvent::DataMessage(msg) => {
                         if let Some(chat) = ChatMessage::from_data_message(&msg) {
-                            let _ = event_tx.send(GuestEvent::Chat(chat));
+                            let slot = current_roster.index_of_user(&chat.from).or_else(|| {
+                                current_roster
+                                    .entries()
+                                    .iter()
+                                    .position(|(_, info)| info.player_name == chat.player_name)
+                                    .and_then(|i| u8::try_from(i).ok())
+                            });
+                            let _ = event_tx.send(GuestEvent::Chat {
+                                slot,
+                                message: chat,
+                            });
                         }
                     }
                     SignalingEvent::WebRtcSignal(_) => {}
@@ -503,12 +584,36 @@ fn attach_guest_callbacks(
         }));
     }
 
-    // Incoming "inputs" DataChannel created by Host
+    // Incoming "inputs" and "voice" DataChannels created by Host
     {
         let tx = internal_tx.clone();
         pc.on_data_channel(Box::new(move |dc: Arc<RTCDataChannel>| {
             let tx = tx.clone();
             Box::pin(async move {
+                if dc.label() == "voice" {
+                    let dc_open = dc.clone();
+                    let tx_open = tx.clone();
+                    dc.on_open(Box::new(move || {
+                        let dc_open = dc_open.clone();
+                        let tx_open = tx_open.clone();
+                        Box::pin(async move {
+                            let _ = tx_open.send(InternalMsg::VoiceChannelOpen(dc_open));
+                        })
+                    }));
+                    let tx_msg = tx.clone();
+                    dc.on_message(Box::new(move |msg: WebRtcDcMsg| {
+                        let tx_msg = tx_msg.clone();
+                        Box::pin(async move {
+                            if msg.data.len() >= 2 {
+                                let _ = tx_msg.send(InternalMsg::VoiceReceived(
+                                    msg.data[0],
+                                    msg.data[1..].to_vec(),
+                                ));
+                            }
+                        })
+                    }));
+                    return;
+                }
                 if dc.label() != "inputs" {
                     debug!(label = %dc.label(), "Ignoring non-inputs DataChannel");
                     return;
@@ -585,7 +690,14 @@ fn attach_guest_callbacks(
                             latest_video,
                         ));
                     } else if mime.contains("opus") {
-                        tokio::spawn(run_audio_track_reader(track, stop_flag, audio_queue));
+                        // Ignore the dedicated browser voice track; RomP Guest uses the `"voice"` DataChannel.
+                        if track.stream_id() == "romp-voice" || track.id() == "voice" {
+                            debug!(
+                                "Ignoring voice RTP track on RomP Guest (using voice DataChannel)"
+                            );
+                        } else {
+                            tokio::spawn(run_audio_track_reader(track, stop_flag, audio_queue));
+                        }
                     } else {
                         warn!(mime = %mime, "Unsupported remote track codec in guest mode");
                     }

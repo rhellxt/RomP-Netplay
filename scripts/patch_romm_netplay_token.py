@@ -6,6 +6,15 @@ session cookies.
 This allows native clients like RomP Netplay to open and join Netplay rooms using their
 existing paired Client Token without asking for the user's RomM username/password.
 
+It also adds (all in English; safe to re-run, idempotent):
+  * `GET /api/netplay/rooms` listing every open Netplay room.
+  * A "Netplay" button in RomM's top menu with a live lobby of open rooms.
+  * A zero-ROM-download browser player: stats HUD, controller mapping, `P1-P4` chat,
+    voice chat (mic selector, volume, noise gate, speaking overlay) and a clear
+    "Host ended the stream" screen.
+
+Re-run it after upgrading RomM or RomP Netplay to get the latest web lobby.
+
 Usage inside a running RomM Docker container:
     docker exec -i <romm_container> python3 - < scripts/patch_romm_netplay_token.py
     docker restart <romm_container>
@@ -168,7 +177,7 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
 DEFAULT_NETPLAY_API = Path("/backend/endpoints/netplay.py")
 DEFAULT_WEB_ROOT = Path("/var/www/html")
 ROOMS_API_MARKER = "async def get_all_open_rooms("
-INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=3" defer></script>'
+INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=5" defer></script>'
 
 ROOMS_ENDPOINT_SNIPPET = """
 
@@ -400,6 +409,64 @@ NETPLAY_LOBBY_JS = r"""(() => {
         backdrop-filter: blur(6px);
       }
       #${PLAYER_ID} .npp-stats.open { display: block; }
+      #${PLAYER_ID} .npp-speakers {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 5px;
+      }
+      #${PLAYER_ID} .npp-speaker-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(12, 18, 32, 0.85);
+        border: 1px solid rgba(34, 197, 94, 0.55);
+        border-radius: 14px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #f1f5f9;
+        backdrop-filter: blur(6px);
+      }
+      #${PLAYER_ID} .npp-speaker-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #22c55e;
+        flex-shrink: 0;
+      }
+      #${PLAYER_ID} .npp-voice-pop {
+        position: absolute;
+        top: 10px;
+        right: 12px;
+        z-index: 9;
+        width: 270px;
+        background: rgba(15, 23, 42, 0.96);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 10px;
+        padding: 12px;
+        display: none;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 12px;
+        color: #e2e8f0;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      }
+      #${PLAYER_ID} .npp-voice-pop.open { display: flex; }
+      #${PLAYER_ID} .npp-voice-pop label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: #cbd5e1;
+      }
+      #${PLAYER_ID} .npp-voice-pop select {
+        background: #0f172a;
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+      }
       #${PLAYER_ID} .npp-toasts {
         width: 100%; display: flex; flex-direction: column; gap: 6px;
       }
@@ -711,6 +778,8 @@ NETPLAY_LOBBY_JS = r"""(() => {
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;">
               🔊 <input type="range" id="npp-vol" min="0" max="100" value="20" style="width:90px;">
             </label>
+            <button class="c015-np-btn" id="npp-mic-btn">🎤 Mic: Off</button>
+            <button class="c015-np-btn" id="npp-mic-cfg-btn" title="Microphone settings">⚙️</button>
             <button class="c015-np-btn" id="npp-touch-btn">📱 Touch</button>
             <button class="c015-np-btn" id="npp-ctrl-btn">🎮 Controls</button>
             <button class="c015-np-btn" id="npp-stats-btn">Stats</button>
@@ -721,9 +790,34 @@ NETPLAY_LOBBY_JS = r"""(() => {
         </div>
         <div class="npp-stage" id="npp-stage">
           <video id="npp-video" autoplay playsinline></video>
+          <audio id="npp-voice-audio" autoplay playsinline style="display:none;"></audio>
           <div class="npp-hud-stack">
             <div class="npp-stats" id="npp-stats"></div>
+            <div class="npp-speakers" id="npp-speakers"></div>
             <div class="npp-toasts" id="npp-toasts"></div>
+          </div>
+          <div class="npp-voice-pop" id="npp-voice-pop">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="font-size:13px;">🎤 Voice Chat</strong>
+              <button type="button" class="c015-np-btn" id="npp-voice-close" style="padding:2px 8px;font-size:11px;">Close</button>
+            </div>
+            <label>
+              Microphone
+              <select id="npp-mic-dev"><option value="">System default</option></select>
+            </label>
+            <label>
+              <span>Mic volume: <strong id="npp-mic-vol-val">100%</strong></span>
+              <input type="range" id="npp-mic-vol" min="20" max="150" step="10" value="100">
+            </label>
+            <label>
+              Noise gate
+              <select id="npp-mic-gate">
+                <option value="0">Low (more sensitive)</option>
+                <option value="1" selected>Medium (recommended)</option>
+                <option value="2">High (blocks noise)</option>
+              </select>
+            </label>
+            <div id="npp-mic-err" style="color:#f87171;font-size:11px;display:none;"></div>
           </div>
           <div class="npp-touch" id="npp-touch">
             <div class="npp-shoulders">
@@ -776,6 +870,17 @@ NETPLAY_LOBBY_JS = r"""(() => {
     }
 
     const videoEl = overlay.querySelector('#npp-video');
+    const voiceAudioEl = overlay.querySelector('#npp-voice-audio');
+    const micBtn = overlay.querySelector('#npp-mic-btn');
+    const micCfgBtn = overlay.querySelector('#npp-mic-cfg-btn');
+    const voicePop = overlay.querySelector('#npp-voice-pop');
+    const voiceCloseBtn = overlay.querySelector('#npp-voice-close');
+    const micDevSel = overlay.querySelector('#npp-mic-dev');
+    const micVolEl = overlay.querySelector('#npp-mic-vol');
+    const micVolVal = overlay.querySelector('#npp-mic-vol-val');
+    const micGateSel = overlay.querySelector('#npp-mic-gate');
+    const micErrEl = overlay.querySelector('#npp-mic-err');
+    const speakersEl = overlay.querySelector('#npp-speakers');
     const waitEl = overlay.querySelector('#npp-wait');
     const waitTitle = overlay.querySelector('#npp-wait-title');
     const waitSub = overlay.querySelector('#npp-wait-sub');
@@ -804,6 +909,12 @@ NETPLAY_LOBBY_JS = r"""(() => {
     waitEl.style.display = 'flex';
     chatLog.innerHTML = '';
     toastsEl.innerHTML = '';
+    speakersEl.innerHTML = '';
+    voicePop.classList.remove('open');
+    micBtn.textContent = '🎤 Mic: Off';
+    micBtn.classList.remove('primary');
+    micErrEl.style.display = 'none';
+    voiceAudioEl.srcObject = null;
     statsEl.textContent = '';
     statsEl.classList.remove('open');
     statsBtn.textContent = 'Stats';
@@ -1198,16 +1309,206 @@ NETPLAY_LOBBY_JS = r"""(() => {
       emitEvent('data-message', {
         'chat-message': { from: userid, to: 'all', player_name: playerName, message: text }
       });
-      appendChat(playerName, text);
+      appendChat(`P${playerIndex + 1} ${playerName}`, text);
     };
 
+    let currentRoster = {};
+    let everConnected = false;
+    let hostEnded = false;
+
+    function resolveSlotPrefix(fromUid, fromName) {
+      const keys = Object.keys(currentRoster || {});
+      if (fromUid) {
+        const idx = keys.indexOf(String(fromUid));
+        if (idx >= 0) return `P${idx + 1} `;
+      }
+      if (fromName) {
+        for (let i = 0; i < keys.length; i++) {
+          const u = currentRoster[keys[i]];
+          if (u && u.player_name === fromName) return `P${i + 1} `;
+        }
+      }
+      return '';
+    }
+
+    function markHostEnded(message) {
+      if (hostEnded || closed) return;
+      hostEnded = true;
+      try {
+        videoEl.pause();
+        videoEl.srcObject = null;
+      } catch (e) {}
+      statusEl.textContent = 'Stream ended';
+      waitSub.textContent = message || 'The Host ended the stream.';
+      if (!waitEl.querySelector('#npp-wait-leave')) {
+        const btn = document.createElement('button');
+        btn.id = 'npp-wait-leave';
+        btn.className = 'npp-btn danger';
+        btn.style.marginTop = '12px';
+        btn.textContent = 'Leave Room';
+        btn.onclick = () => stopWebRtcGuest();
+        waitEl.appendChild(btn);
+      }
+      waitEl.style.display = 'flex';
+    }
+
     const mediaStream = new MediaStream();
+    const voiceStream = new MediaStream();
     videoEl.srcObject = mediaStream;
+    voiceAudioEl.srcObject = voiceStream;
+
+    // ===== WebRTC Voice Chat (getUserMedia + GainNode + Noise Gate + Speaking Overlay) =====
+    let voiceTransceiver = null;
+    let micEnabled = false;
+    let micRawStream = null;
+    let micAudioCtx = null;
+    let micGainNode = null;
+    let micAnalyser = null;
+    let micProcessedTrack = null;
+    let micGateTimer = null;
+    let lastMicAboveGate = 0;
+    const activeSpeakers = new Map();
+
+    function renderSpeakers() {
+      const now = Date.now();
+      for (const [k, v] of activeSpeakers.entries()) {
+        if (now - v.ts > 450) activeSpeakers.delete(k);
+      }
+      const sorted = Array.from(activeSpeakers.entries()).sort((a, b) => a[0] - b[0]);
+      speakersEl.innerHTML = sorted
+        .map(([, v]) => `<div class="npp-speaker-pill"><span class="npp-speaker-dot"></span><span>${esc(v.label)}</span></div>`)
+        .join('');
+    }
+    function markSpeaker(slot, name) {
+      const idx = Number.isFinite(Number(slot)) ? Number(slot) : 0;
+      const label = `P${idx + 1} ${name || 'Player'}`;
+      activeSpeakers.set(idx, { label, ts: Date.now() });
+      renderSpeakers();
+    }
+    const speakerPruneTimer = setInterval(() => {
+      if (activeSpeakers.size > 0) renderSpeakers();
+    }, 150);
+
+    async function refreshMicDevices() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cur = micDevSel.value;
+        const inputs = devs.filter((d) => d.kind === 'audioinput');
+        micDevSel.innerHTML = '<option value="">System default</option>' + inputs
+          .map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || ('Microphone #' + (i + 1)))}</option>`)
+          .join('');
+        if (cur && inputs.some((d) => d.deviceId === cur)) micDevSel.value = cur;
+      } catch (e) {}
+    }
+
+    function stopMicCapture() {
+      if (micGateTimer) { clearInterval(micGateTimer); micGateTimer = null; }
+      if (voiceTransceiver && voiceTransceiver.sender) {
+        try { voiceTransceiver.sender.replaceTrack(null); } catch (e) {}
+      }
+      if (micProcessedTrack) { try { micProcessedTrack.stop(); } catch (e) {} micProcessedTrack = null; }
+      if (micRawStream) {
+        try { micRawStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+        micRawStream = null;
+      }
+      if (micAudioCtx) { try { micAudioCtx.close(); } catch (e) {} micAudioCtx = null; }
+      micGainNode = null;
+      micAnalyser = null;
+      micEnabled = false;
+      micBtn.textContent = '🎤 Mic: Off';
+      micBtn.classList.remove('primary');
+    }
+
+    async function startMicCapture() {
+      micErrEl.style.display = 'none';
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        micErrEl.textContent = 'Microphone requires HTTPS and browser getUserMedia support.';
+        micErrEl.style.display = 'block';
+        voicePop.classList.add('open');
+        return;
+      }
+      stopMicCapture();
+      try {
+        const devId = micDevSel.value;
+        const audioConstraints = {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        };
+        if (devId) audioConstraints.deviceId = { exact: devId };
+        micRawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        await refreshMicDevices();
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        micAudioCtx = new AudioCtx({ sampleRate: 48000 });
+        if (micAudioCtx.state === 'suspended') await micAudioCtx.resume();
+        const src = micAudioCtx.createMediaStreamSource(micRawStream);
+        micGainNode = micAudioCtx.createGain();
+        micGainNode.gain.value = Number(micVolEl.value) / 100;
+        micAnalyser = micAudioCtx.createAnalyser();
+        micAnalyser.fftSize = 1024;
+        const dest = micAudioCtx.createMediaStreamDestination();
+        src.connect(micGainNode);
+        micGainNode.connect(micAnalyser);
+        micAnalyser.connect(dest);
+        micProcessedTrack = dest.stream.getAudioTracks()[0];
+        micProcessedTrack.enabled = false;
+        micEnabled = true;
+        micBtn.textContent = '🎤 Mic: On';
+        micBtn.classList.add('primary');
+        if (voiceTransceiver && voiceTransceiver.sender) {
+          await voiceTransceiver.sender.replaceTrack(micProcessedTrack);
+        }
+        const timeBuf = new Float32Array(micAnalyser.fftSize);
+        micGateTimer = setInterval(() => {
+          if (!micEnabled || !micAnalyser || !micProcessedTrack) return;
+          micAnalyser.getFloatTimeDomainData(timeBuf);
+          let sum = 0;
+          for (let i = 0; i < timeBuf.length; i++) sum += timeBuf[i] * timeBuf[i];
+          const rms = Math.sqrt(sum / timeBuf.length);
+          const gateLvl = Number(micGateSel.value);
+          const thresh = gateLvl === 0 ? 0.008 : gateLvl === 2 ? 0.045 : 0.02;
+          const now = Date.now();
+          let open = false;
+          if (rms >= thresh) {
+            lastMicAboveGate = now;
+            open = true;
+          } else if (now - lastMicAboveGate < 350) {
+            open = true;
+          }
+          micProcessedTrack.enabled = open;
+          if (open) markSpeaker(playerIndex, playerName);
+        }, 30);
+      } catch (err) {
+        stopMicCapture();
+        micErrEl.textContent = 'Failed to open microphone: ' + (err && err.message ? err.message : err);
+        micErrEl.style.display = 'block';
+        voicePop.classList.add('open');
+      }
+    }
+
+    micBtn.onclick = () => {
+      if (micEnabled) stopMicCapture();
+      else startMicCapture();
+    };
+    micCfgBtn.onclick = () => {
+      voicePop.classList.toggle('open');
+      if (voicePop.classList.contains('open')) refreshMicDevices();
+    };
+    voiceCloseBtn.onclick = () => voicePop.classList.remove('open');
+    micVolEl.oninput = () => {
+      micVolVal.textContent = micVolEl.value + '%';
+      if (micGainNode) micGainNode.gain.value = Number(micVolEl.value) / 100;
+    };
+    micDevSel.onchange = () => {
+      if (micEnabled) startMicCapture();
+    };
 
     async function handleOffer(sender, offer) {
       hostSid = sender;
       if (pc) { try { pc.close(); } catch (e) {} }
       remoteDescSet = false;
+      voiceTransceiver = null;
       pc = new RTCPeerConnection({ iceServers });
 
       pc.onicecandidate = (ev) => {
@@ -1216,9 +1517,24 @@ NETPLAY_LOBBY_JS = r"""(() => {
         }
       };
       pc.onconnectionstatechange = () => {
-        statusEl.textContent = `P${playerIndex + 1} · WebRTC: ${pc.connectionState}`;
+        if (pc.connectionState === 'connected') everConnected = true;
+        if (!hostEnded) {
+          statusEl.textContent = `P${playerIndex + 1} · WebRTC: ${pc.connectionState}`;
+        }
+        if (everConnected && !closed && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
+          markHostEnded('The Host ended the stream.');
+        }
       };
       pc.ontrack = (ev) => {
+        if (hostEnded) return;
+        const streamId = (ev.streams && ev.streams[0] && ev.streams[0].id) || '';
+        const isVoice = ev.track.kind === 'audio' && (streamId === 'romp-voice' || ev.track.id === 'voice' || mediaStream.getAudioTracks().length > 0);
+        if (isVoice) {
+          voiceStream.addTrack(ev.track);
+          voiceAudioEl.srcObject = voiceStream;
+          voiceAudioEl.play().catch(() => {});
+          return;
+        }
         mediaStream.addTrack(ev.track);
         videoEl.srcObject = mediaStream;
         videoEl.play().catch(() => {});
@@ -1231,10 +1547,11 @@ NETPLAY_LOBBY_JS = r"""(() => {
           try {
             const parsed = JSON.parse(m.data);
             if (parsed && parsed.type === 'host-left') {
-              waitSub.textContent = 'The Host closed the room.';
-              waitEl.style.display = 'flex';
+              markHostEnded('The Host ended the stream.');
             } else if (parsed && parsed.type === 'host-info' && parsed.encoder) {
               hostEncoder = String(parsed.encoder);
+            } else if (parsed && parsed.type === 'voice-speaking') {
+              markSpeaker(parsed.slot, parsed.player_name);
             }
           } catch (e) {}
         };
@@ -1242,6 +1559,14 @@ NETPLAY_LOBBY_JS = r"""(() => {
 
       await pc.setRemoteDescription(new RTCSessionDescription(offer));
       remoteDescSet = true;
+      const audioTransceivers = pc.getTransceivers().filter((t) => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
+      if (audioTransceivers.length >= 2) {
+        voiceTransceiver = audioTransceivers[audioTransceivers.length - 1];
+        voiceTransceiver.direction = 'sendrecv';
+        if (micEnabled && micProcessedTrack && voiceTransceiver.sender) {
+          try { await voiceTransceiver.sender.replaceTrack(micProcessedTrack); } catch (e) {}
+        }
+      }
       while (pendingCands.length) {
         const c = pendingCands.shift();
         try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
@@ -1274,6 +1599,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
             return;
           }
           const roster = (ack && ack[1]) || {};
+          currentRoster = roster;
           const keys = Object.keys(roster);
           const myIdx = keys.indexOf(userid);
           if (myIdx >= 0) playerIndex = myIdx;
@@ -1306,10 +1632,15 @@ NETPLAY_LOBBY_JS = r"""(() => {
         try { arr = JSON.parse(msg.slice(2)); } catch (e) { return; }
         const [evName, data] = arr;
         if (evName === 'users-updated' && data && typeof data === 'object') {
+          currentRoster = data;
           const keys = Object.keys(data);
           const idx = keys.indexOf(userid);
           if (idx >= 0) playerIndex = idx;
-          if (!hostSid && keys.length && data[keys[0]]) hostSid = data[keys[0]].socketId;
+          if (!hostSid && keys.length && data[keys[0]]) {
+            hostSid = data[keys[0]].socketId;
+          } else if (hostSid && !keys.some((k) => data[k] && data[k].socketId === hostSid)) {
+            markHostEnded('The Host ended the stream.');
+          }
         } else if (evName === 'webrtc-signal' && data) {
           if (data.offer) {
             handleOffer(data.sender, data.offer).catch((e) => {
@@ -1324,7 +1655,10 @@ NETPLAY_LOBBY_JS = r"""(() => {
           }
         } else if (evName === 'data-message' && data && data['chat-message']) {
           const c = data['chat-message'];
-          if (c.message) appendChat(c.player_name || 'Player', c.message);
+          if (c.message) {
+            const name = c.player_name || 'Player';
+            appendChat(resolveSlotPrefix(c.from, name) + name, c.message);
+          }
         }
       }
     };
@@ -1341,6 +1675,11 @@ NETPLAY_LOBBY_JS = r"""(() => {
     activeSession = {
       close() {
         closed = true;
+        stopMicCapture();
+        clearInterval(speakerPruneTimer);
+        activeSpeakers.clear();
+        speakersEl.innerHTML = '';
+        voiceAudioEl.srcObject = null;
         clearInterval(gpTimer);
         clearInterval(statsTimer);
         if (origGetGamepads) {

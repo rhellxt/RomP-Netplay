@@ -38,7 +38,9 @@ struct GuestState {
     key_pad: PadState,
     prev_menu_combo: bool,
     closed: bool,
+    host_ended: bool,
     player_name: String,
+    player_index: u8,
     player_slot: String,
     webrtc_state: String,
     host_encoder: String,
@@ -49,6 +51,13 @@ struct GuestState {
     chat: Rc<VecModel<SharedString>>,
     chat_toasts: Vec<(Instant, SharedString)>,
     chat_toast_model: Rc<VecModel<SharedString>>,
+    voice: crate::voice::VoiceEngine,
+    mics: Vec<crate::voice::MicDevice>,
+    mic_index: usize,
+    mic_volume: u16,
+    mic_gate: u8,
+    speakers_model: Rc<VecModel<SharedString>>,
+    speakers_last: Vec<String>,
 }
 
 struct GuestAudioOutput {
@@ -143,8 +152,14 @@ pub fn open_guest_session(
 
     let chat = Rc::new(VecModel::<SharedString>::default());
     let chat_toast_model = Rc::new(VecModel::<SharedString>::default());
+    let speakers_model = Rc::new(VecModel::<SharedString>::default());
+    let mics = crate::voice::list_microphones();
     window.set_chat_messages(ModelRc::from(chat.clone()));
     window.set_chat_toasts(ModelRc::from(chat_toast_model.clone()));
+    window.set_speakers(ModelRc::from(speakers_model.clone()));
+    if let Some(first_mic) = mics.first() {
+        window.set_mic_label(first_mic.name.clone().into());
+    }
 
     let state = Rc::new(RefCell::new(GuestState {
         guest,
@@ -158,7 +173,9 @@ pub fn open_guest_session(
         key_pad: PadState::default(),
         prev_menu_combo: false,
         closed: false,
+        host_ended: false,
         player_name,
+        player_index: 1,
         player_slot: "P2".into(),
         webrtc_state: "connecting".into(),
         host_encoder: String::new(),
@@ -169,6 +186,13 @@ pub fn open_guest_session(
         chat,
         chat_toasts: Vec::new(),
         chat_toast_model,
+        voice: crate::voice::VoiceEngine::new(),
+        mics,
+        mic_index: 0,
+        mic_volume: 100,
+        mic_gate: 1,
+        speakers_model,
+        speakers_last: Vec::new(),
     }));
 
     let on_close_cell = Rc::new(RefCell::new(Some(on_close)));
@@ -253,12 +277,78 @@ pub fn open_guest_session(
             }
             let mut guard = st.borrow_mut();
             guard.guest.send_chat(trimmed.to_string());
-            let line: SharedString = format!("{}: {trimmed}", guard.player_name).into();
+            let line: SharedString =
+                format!("{} {}: {trimmed}", guard.player_slot, guard.player_name).into();
             if guard.chat.row_count() >= 40 {
                 guard.chat.remove(0);
             }
             guard.chat.push(line.clone());
             guard.push_toast(line);
+        });
+    }
+
+    // Voice chat controls
+    {
+        let st = state.clone();
+        let weak = window.as_weak();
+        window.on_toggle_mic(move || {
+            let mut guard = st.borrow_mut();
+            let target = !guard.voice.is_enabled();
+            guard.voice.set_enabled(target);
+            let active = guard.voice.is_enabled();
+            if let Some(w) = weak.upgrade() {
+                w.set_mic_enabled(active);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let weak = window.as_weak();
+        window.on_step_mic(move |delta| {
+            let mut guard = st.borrow_mut();
+            if guard.mics.is_empty() {
+                guard.mics = crate::voice::list_microphones();
+            }
+            if guard.mics.is_empty() {
+                return;
+            }
+            let len = guard.mics.len() as i32;
+            let next = (guard.mic_index as i32 + delta).rem_euclid(len) as usize;
+            guard.mic_index = next;
+            let (id, name) = {
+                let d = &guard.mics[next];
+                (d.id, d.name.clone())
+            };
+            guard.voice.set_mic_id(id);
+            if let Some(w) = weak.upgrade() {
+                w.set_mic_label(name.into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let weak = window.as_weak();
+        window.on_step_mic_volume(move |delta| {
+            let mut guard = st.borrow_mut();
+            let next = (i32::from(guard.mic_volume) + delta * 10).clamp(20, 150) as u16;
+            guard.mic_volume = next;
+            guard.voice.set_gain_pct(next);
+            if let Some(w) = weak.upgrade() {
+                w.set_mic_volume(i32::from(next));
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let weak = window.as_weak();
+        window.on_step_mic_gate(move |delta| {
+            let mut guard = st.borrow_mut();
+            let next = (i32::from(guard.mic_gate) + delta).clamp(0, 2) as u8;
+            guard.mic_gate = next;
+            guard.voice.set_gate_level(next);
+            if let Some(w) = weak.upgrade() {
+                w.set_mic_gate_label(crate::voice::VoiceEngine::gate_label(next).into());
+            }
         });
     }
 
@@ -271,6 +361,7 @@ pub fn open_guest_session(
             {
                 let mut guard = st.borrow_mut();
                 guard.closed = true;
+                guard.voice.shutdown();
                 guard.guest.stop();
             }
             if let Some(w) = weak.upgrade() {
@@ -290,6 +381,7 @@ pub fn open_guest_session(
             {
                 let mut guard = st.borrow_mut();
                 guard.closed = true;
+                guard.voice.shutdown();
                 guard.guest.stop();
             }
             if let Some(f) = cb.borrow_mut().take() {
@@ -322,6 +414,7 @@ pub fn open_guest_session(
                         player_index,
                         players,
                     } => {
+                        guard.player_index = player_index;
                         guard.player_slot = format!("P{}", player_index + 1);
                         w.set_player_slot(guard.player_slot.clone().into());
                         w.set_players_text(players.join("  •  ").into());
@@ -332,6 +425,7 @@ pub fn open_guest_session(
                         players,
                     } => {
                         if let Some(idx) = player_index {
+                            guard.player_index = idx;
                             guard.player_slot = format!("P{}", idx + 1);
                             w.set_player_slot(guard.player_slot.clone().into());
                         }
@@ -339,30 +433,49 @@ pub fn open_guest_session(
                     }
                     GuestEvent::ConnectionState(s) => {
                         guard.webrtc_state = s.clone();
-                        w.set_status_text(format!("WebRTC: {s}").into());
+                        if !guard.host_ended {
+                            w.set_status_text(format!("WebRTC: {s}").into());
+                        }
                     }
                     GuestEvent::HostInfo { encoder, .. } => {
                         guard.host_encoder = encoder;
                     }
-                    GuestEvent::Chat(chat) => {
+                    GuestEvent::Chat { slot, message } => {
+                        let prefix = slot.map(|s| format!("P{} ", s + 1)).unwrap_or_default();
                         let line: SharedString =
-                            format!("{}: {}", chat.player_name, chat.message).into();
+                            format!("{prefix}{}: {}", message.player_name, message.message).into();
                         if guard.chat.row_count() >= 40 {
                             guard.chat.remove(0);
                         }
                         guard.chat.push(line.clone());
                         guard.push_toast(line);
                     }
+                    GuestEvent::VoicePacket {
+                        slot,
+                        player_name,
+                        opus,
+                    } => {
+                        guard.voice.play_remote(slot, &player_name, &opus);
+                    }
                     GuestEvent::HostLeft => {
+                        guard.host_ended = true;
+                        guard.voice.shutdown();
+                        guard.speakers_model.set_vec(Vec::new());
+                        guard.speakers_last.clear();
+                        w.set_mic_enabled(false);
                         w.set_has_video(false);
-                        w.set_status_text("The Host closed the room.".into());
+                        w.set_host_ended(true);
+                        w.set_menu_open(false);
+                        w.set_status_text("The Host ended the stream.".into());
                         w.set_error_text("".into());
                     }
                     GuestEvent::Error(msg) => {
                         w.set_error_text(msg.into());
                     }
                     GuestEvent::Stopped => {
-                        w.set_status_text("Disconnected.".into());
+                        if !guard.host_ended {
+                            w.set_status_text("Disconnected.".into());
+                        }
                     }
                 }
             }
@@ -371,17 +484,19 @@ pub fn open_guest_session(
             guard.prune_toasts();
 
             // 2. Display latest decoded video frame + update rolling FPS / stats HUD
-            if let Some(frame) = guard.guest.take_video_frame() {
-                guard.video_size = (frame.width, frame.height);
-                guard.fps_frames += 1;
-                let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &frame.rgba,
-                    frame.width,
-                    frame.height,
-                );
-                w.set_frame(Image::from_rgba8(buf));
-                if !w.get_has_video() {
-                    w.set_has_video(true);
+            if !guard.host_ended {
+                if let Some(frame) = guard.guest.take_video_frame() {
+                    guard.video_size = (frame.width, frame.height);
+                    guard.fps_frames += 1;
+                    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &frame.rgba,
+                        frame.width,
+                        frame.height,
+                    );
+                    w.set_frame(Image::from_rgba8(buf));
+                    if !w.get_has_video() {
+                        w.set_has_video(true);
+                    }
                 }
             }
             if guard.fps_window.elapsed() >= Duration::from_secs(1) {
@@ -435,6 +550,23 @@ pub fn open_guest_session(
                 }
             }
 
+            // 2c. Poll local microphone capture & refresh speaking overlay
+            if !guard.host_ended {
+                let local_slot = guard.player_index;
+                let local_name = guard.player_name.clone();
+                let packets = guard.voice.poll_capture(local_slot, &local_name);
+                for pkt in packets {
+                    guard.guest.send_voice(pkt);
+                }
+                let speakers = guard.voice.active_speakers();
+                if guard.speakers_last != speakers {
+                    guard.speakers_last = speakers.clone();
+                    guard
+                        .speakers_model
+                        .set_vec(speakers.into_iter().map(Into::into).collect::<Vec<_>>());
+                }
+            }
+
             // 3. Poll SDL3 gamepads + merge with keyboard state
             let mut combined = guard.key_pad;
             let mut menu_combo_held = false;
@@ -480,6 +612,7 @@ impl GuestSession {
         {
             let mut guard = self._state.borrow_mut();
             guard.closed = true;
+            guard.voice.shutdown();
             guard.guest.stop();
         }
         let _ = self.window.hide();

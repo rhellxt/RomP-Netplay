@@ -1309,6 +1309,36 @@ msgid "Players in room:"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Voice chat"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Mic: On"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Mic: Off"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Microphone"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Mic volume"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Noise gate"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
 #: crates/romp-app/ui/game.slint
 msgid "Hide stats"
 msgstr ""
@@ -1324,6 +1354,10 @@ msgstr ""
 
 #: crates/romp-app/ui/netplay_guest.slint
 msgid "Connecting…"
+msgstr ""
+
+#: crates/romp-app/ui/netplay_guest.slint
+msgid "Stream ended"
 msgstr ""
 
 #: crates/romp-app/ui/netplay_guest.slint

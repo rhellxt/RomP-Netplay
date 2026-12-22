@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Based on RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.19-6f42c1" alt="Netplay build">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.23-6f42c1" alt="Netplay build">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/status-active%20prototype-orange" alt="Status: Active Prototype">
@@ -28,6 +28,8 @@
 
 Instead of requiring deterministic lockstep/rollback across identical emulator builds, the **Host** runs the game locally inside RomP's sandboxed emulator and streams video (H.264) and audio (Opus) in real time to **Guests**, while receiving remote controller inputs over a low-latency WebRTC DataChannel.
 
+Guests and the Host can also talk to each other with built-in **voice chat** (Opus over WebRTC, selectable microphone, mic volume and noise gate, Discord-style *"who is speaking"* overlay), and chat messages are tagged with the player slot (`P1 name: message`).
+
 This enables **crossplay between native RomP (Linux & Windows) and RomM's browser player (EmulatorJS)** — you can host a room in RomP and have friends join directly from another RomP instance or from their web browser.
 
 ## RomM Server Requirements
@@ -39,7 +41,9 @@ This enables **crossplay between native RomP (Linux & Windows) and RomM's browse
 >    docker exec -i romm python3 - < scripts/patch_romm_netplay_token.py
 >    docker restart romm
 >    ```
-> 2. **Use `romm-arena` (recommended, coming soon):** A dedicated RomM fork by **rhellxt** with **100% native compatibility** out of the box (Client Token Netplay auth, global Netplay lobby, zero-ROM browser WebRTC player, and TURN support).
+> 2. **Use [`romm-arena`](https://github.com/rhellxt/romm-arena) (recommended):** A dedicated RomM fork by **rhellxt** with **100% native compatibility** out of the box (Client Token Netplay auth, global Netplay lobby, zero-ROM browser WebRTC player with voice chat, and TURN support). An initial functional version is already available.
+>
+> The stock-RomM patch script also adds a **Netplay** button to RomM's top menu with a live lobby of open rooms and a zero-ROM-download browser player (stats HUD, controller mapping, `P1–P4` chat, voice chat, and a clear *"Host ended the stream"* screen). It is idempotent and can be reverted with `--revert`; re-run it after upgrading RomM or when upgrading RomP Netplay to get the latest web lobby.
 
 ## Architecture
 
@@ -55,7 +59,8 @@ This enables **crossplay between native RomP (Linux & Windows) and RomM's browse
 | **Phase 1** | RomM Netplay signaling, room management & protocol crate (`romp-netplay`) | ✅ Done |
 | **Phase 2** | **Host Mode (MVP)** — In-game *Netplay (Host)* modal, configurable 2–4 player slots, optional room password, H.264 + Opus streaming, live crossplay with EmulatorJS in browser | ✅ Working |
 | **Phase 3** | **Guest Mode & Client Token Auth** — Browse and join open RomM Netplay rooms directly from RomP without downloading the ROM (H.264 + Opus playback, SDL3 audio/gamepad + keyboard input, paired RomM Client Token authentication, cross-platform Linux & Windows verified) | ✅ Working |
-| **Phase 4** | **GPU Hardware Encoding & UI Polish** — Hardware H.264 encoding via GPU (`NVENC` / `VA-API` / `AMF` / `QSV` / `MediaFoundation` / `VideoToolbox`) with automatic `OpenH264` CPU fallback, Host & Guest Stats HUD (showing active GPU/CPU), live stream quality switching, Room Chat + floating toasts, Host & Play from game page, and CRT Mattias shader | 🚧 In Progress |
+| **Phase 4** | **GPU Hardware Encoding & UI Polish** — Hardware H.264 encoding via GPU (`NVENC` / `VA-API` / `AMF` / `QSV` / `MediaFoundation` / `VideoToolbox`) with automatic `OpenH264` CPU fallback, Host & Guest Stats HUD (showing active GPU/CPU), live stream quality switching, Room Chat (with `P1–P4` tags) + floating toasts, Host & Play from game page, CRT Mattias shader, screensaver inhibition, Windows 1-click FFmpeg download | ✅ Working |
+| **Phase 5** | **Voice Chat & Polish** — Cross-play voice chat (RomP ↔ RomP via `"voice"` DataChannel, RomP ↔ browser via WebRTC audio track), mic selector / volume / noise gate, speaking overlay, *"Host ended the stream"* screen, menu no longer pauses the game | 🚧 In Progress (prototype) |
 
 ## Prebuilt Binaries
 

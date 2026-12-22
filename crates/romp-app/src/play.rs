@@ -351,6 +351,13 @@ struct Game {
     netplay_chat: Rc<VecModel<slint::SharedString>>,
     netplay_chat_toasts: RefCell<Vec<(Instant, slint::SharedString)>>,
     netplay_chat_toast_model: Rc<VecModel<slint::SharedString>>,
+    netplay_voice: RefCell<crate::voice::VoiceEngine>,
+    netplay_mics: RefCell<Vec<crate::voice::MicDevice>>,
+    netplay_mic_index: Cell<usize>,
+    netplay_mic_volume: Cell<u16>,
+    netplay_mic_gate: Cell<u8>,
+    netplay_speakers_model: Rc<VecModel<slint::SharedString>>,
+    netplay_speakers_last: RefCell<Vec<String>>,
 }
 
 const MENU_RESUME: i32 = 0;
@@ -595,17 +602,14 @@ impl Game {
         self.set_menu_focus(-1);
         self.primary().set_menu_open(open);
         self.focus_paused.set(false);
-        if self.is_netplay_hosting() {
-            // Keep emulation running for all Netplay players while Host uses the menu or chat,
-            // only releasing local held inputs so P1 does not get stuck moving while typing.
-            if open {
-                self.capture_mouse(false);
-                self.release_keys();
-                let released = self.controls.borrow_mut().release_all();
-                self.run_commands(released);
-            }
-        } else {
-            self.set_paused(open);
+        // Keep emulation running while the menu is open (single player and Netplay alike);
+        // release local held inputs so the character does not get stuck moving while navigating
+        // the menu. Users can still pause explicitly via Pause / P.
+        if open {
+            self.capture_mouse(false);
+            self.release_keys();
+            let released = self.controls.borrow_mut().release_all();
+            self.run_commands(released);
         }
     }
 
@@ -1436,10 +1440,74 @@ impl Game {
             return;
         }
         self.netplay_open.set(true);
+        self.refresh_netplay_mics();
         let ui = self.primary();
         ui.set_netplay_error("".into());
         ui.set_netplay_ffmpeg_missing(crate::ffmpeg_install::can_offer_download());
         ui.set_netplay_open(true);
+    }
+
+    fn refresh_netplay_mics(&self) {
+        let mics = crate::voice::list_microphones();
+        let idx = self
+            .netplay_mic_index
+            .get()
+            .min(mics.len().saturating_sub(1));
+        self.netplay_mic_index.set(idx);
+        let label = mics
+            .get(idx)
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "System default".to_owned());
+        *self.netplay_mics.borrow_mut() = mics;
+        self.primary().set_netplay_mic_label(label.into());
+    }
+
+    fn toggle_netplay_mic(&self) {
+        if self.netplay_mics.borrow().is_empty() {
+            self.refresh_netplay_mics();
+        }
+        let next = {
+            let mut voice = self.netplay_voice.borrow_mut();
+            let target = !voice.is_enabled();
+            voice.set_enabled(target);
+            voice.is_enabled()
+        };
+        self.primary().set_netplay_mic_enabled(next);
+    }
+
+    fn step_netplay_mic(&self, delta: i32) {
+        if self.netplay_mics.borrow().is_empty() {
+            self.refresh_netplay_mics();
+        }
+        let mics = self.netplay_mics.borrow();
+        if mics.is_empty() {
+            return;
+        }
+        let len = mics.len() as i32;
+        let cur = self.netplay_mic_index.get() as i32;
+        let next = (cur + delta).rem_euclid(len) as usize;
+        self.netplay_mic_index.set(next);
+        let dev = &mics[next];
+        self.netplay_voice.borrow_mut().set_mic_id(dev.id);
+        self.primary()
+            .set_netplay_mic_label(dev.name.clone().into());
+    }
+
+    fn step_netplay_mic_volume(&self, delta: i32) {
+        let cur = i32::from(self.netplay_mic_volume.get());
+        let next = (cur + delta * 10).clamp(20, 150) as u16;
+        self.netplay_mic_volume.set(next);
+        self.netplay_voice.borrow_mut().set_gain_pct(next);
+        self.primary().set_netplay_mic_volume(i32::from(next));
+    }
+
+    fn step_netplay_mic_gate(&self, delta: i32) {
+        let cur = i32::from(self.netplay_mic_gate.get());
+        let next = (cur + delta).clamp(0, 2) as u8;
+        self.netplay_mic_gate.set(next);
+        self.netplay_voice.borrow_mut().set_gate_level(next);
+        self.primary()
+            .set_netplay_mic_gate_label(crate::voice::VoiceEngine::gate_label(next).into());
     }
 
     fn install_netplay_ffmpeg(&self) {
@@ -1531,7 +1599,7 @@ impl Game {
             } else {
                 name.trim()
             };
-            self.push_netplay_chat(format!("{who}: {trimmed}"));
+            self.push_netplay_chat(format!("P1 {who}: {trimmed}"));
         }
     }
 
@@ -1555,6 +1623,9 @@ impl Game {
         if let Some(mut host) = self.netplay_host.borrow_mut().take() {
             host.stop();
         }
+        self.netplay_voice.borrow_mut().shutdown();
+        self.netplay_speakers_model.set_vec(Vec::new());
+        self.netplay_speakers_last.borrow_mut().clear();
         let ports: Vec<u8> = self.netplay_remote_ports.borrow_mut().drain().collect();
         for port in ports {
             self.send(&AppMsg::Pad {
@@ -1563,6 +1634,7 @@ impl Game {
             });
         }
         let ui = self.primary();
+        ui.set_netplay_mic_enabled(false);
         ui.set_netplay_hosting(false);
         ui.set_netplay_connecting(false);
         ui.set_netplay_label("Netplay (Host)".into());
@@ -1668,9 +1740,19 @@ impl Game {
                 romp_netplay::HostEvent::EncoderChanged { label, .. } => {
                     ui.set_netplay_encoder_label(label.into());
                 }
-                romp_netplay::HostEvent::Chat(chat) => {
-                    let line = format!("{}: {}", chat.player_name, chat.message);
+                romp_netplay::HostEvent::Chat { slot, message } => {
+                    let prefix = slot.map(|s| format!("P{} ", s + 1)).unwrap_or_default();
+                    let line = format!("{prefix}{}: {}", message.player_name, message.message);
                     self.push_netplay_chat(line);
+                }
+                romp_netplay::HostEvent::VoicePacket {
+                    slot,
+                    player_name,
+                    opus,
+                } => {
+                    self.netplay_voice
+                        .borrow_mut()
+                        .play_remote(slot, &player_name, &opus);
                 }
                 romp_netplay::HostEvent::Error(err) => {
                     self.stop_netplay_host();
@@ -1684,6 +1766,30 @@ impl Game {
                         self.stop_netplay_host();
                     }
                 }
+            }
+        }
+
+        if self.is_netplay_hosting() {
+            let local_name = self.primary().get_netplay_player_name().to_string();
+            let who = if local_name.trim().is_empty() {
+                "Host"
+            } else {
+                local_name.trim()
+            };
+            let packets = self.netplay_voice.borrow_mut().poll_capture(0, who);
+            if !packets.is_empty() {
+                if let Some(host) = self.netplay_host.borrow().as_ref() {
+                    for pkt in packets {
+                        host.send_voice(pkt);
+                    }
+                }
+            }
+            let speakers = self.netplay_voice.borrow_mut().active_speakers();
+            let mut last = self.netplay_speakers_last.borrow_mut();
+            if *last != speakers {
+                *last = speakers.clone();
+                self.netplay_speakers_model
+                    .set_vec(speakers.into_iter().map(Into::into).collect::<Vec<_>>());
             }
         }
     }
@@ -1884,12 +1990,21 @@ pub fn launch(
             netplay_chat: Rc::new(VecModel::default()),
             netplay_chat_toasts: RefCell::default(),
             netplay_chat_toast_model: Rc::new(VecModel::default()),
+            netplay_voice: RefCell::new(crate::voice::VoiceEngine::new()),
+            netplay_mics: RefCell::new(Vec::new()),
+            netplay_mic_index: Cell::new(0),
+            netplay_mic_volume: Cell::new(100),
+            netplay_mic_gate: Cell::new(1),
+            netplay_speakers_model: Rc::new(VecModel::default()),
+            netplay_speakers_last: RefCell::new(Vec::new()),
         }
     });
     game.primary()
         .set_netplay_chat(ModelRc::from(game.netplay_chat.clone()));
     game.primary()
         .set_netplay_chat_toasts(ModelRc::from(game.netplay_chat_toast_model.clone()));
+    game.primary()
+        .set_netplay_speakers(ModelRc::from(game.netplay_speakers_model.clone()));
     let _ = game
         .controls
         .borrow_mut()
@@ -2546,6 +2661,22 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     window.on_install_netplay_ffmpeg({
         let with = with.clone();
         move || with(&|g| g.install_netplay_ffmpeg())
+    });
+    window.on_toggle_netplay_mic({
+        let with = with.clone();
+        move || with(&|g| g.toggle_netplay_mic())
+    });
+    window.on_step_netplay_mic({
+        let with = with.clone();
+        move |delta| with(&|g| g.step_netplay_mic(delta))
+    });
+    window.on_step_netplay_mic_volume({
+        let with = with.clone();
+        move |delta| with(&|g| g.step_netplay_mic_volume(delta))
+    });
+    window.on_step_netplay_mic_gate({
+        let with = with.clone();
+        move |delta| with(&|g| g.step_netplay_mic_gate(delta))
     });
     window.on_quit({
         let with = with.clone();
