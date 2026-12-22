@@ -82,6 +82,22 @@ On every code change, without asking:
 
 Don't add a co-author or any other credit for an AI tool or model to commits (`CONTRIBUTING.md`).
 
+### After fixing a problem (automatic)
+
+A fix isn't finished until the documentation matches it. In the same batch as the fix:
+
+1. In [Known problems](docs/troubleshooting.md#known-problems), remove the entry if nobody is affected
+   any more. If older versions still are, keep it and say which version fixes it and what those users
+   have to do. Update the "Checked on" date after checking the other entries too.
+2. Correct the symptom tables in `docs/troubleshooting.md`, and the short one in `README.md`, if the
+   cause or the remedy changed.
+3. Update the `docs/*.md` page that describes the behavior. Change this file only if a rule, command,
+   path or invariant changed; if the problem could come back, add an invariant.
+4. Add the fix to `[Unreleased]` in `CHANGELOG.md` if users would notice it.
+
+A problem found but not fixed goes in Known problems too, with its cause and a workaround. Only call
+something fixed after checking it; until then, write what is still missing.
+
 ### Branches and pull requests (automatic)
 
 - Small changes go straight to `main`. Use a branch for long or risky work, or when asked to.
