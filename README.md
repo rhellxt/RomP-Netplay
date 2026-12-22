@@ -166,7 +166,8 @@ Logs are in `~/.local/share/Romp/logs/romp.log` (Linux) or `%LOCALAPPDATA%\Romp\
 [Installation](docs/installation.md) · [RomM server](docs/romm-server.md) ·
 [Architecture](docs/architecture.md) · [Netplay](docs/netplay.md) ·
 [Development](docs/development.md) · [Build and release](docs/build-and-release.md) ·
-[Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) ·
+[Troubleshooting](docs/troubleshooting.md) · [Release notes](docs/release-notes.md) ·
+[Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) ·
 [Contributing](CONTRIBUTING.md)
 
 AI models: start with [GEMINI.md](GEMINI.md).
