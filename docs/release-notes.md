@@ -11,7 +11,7 @@ version, including those never published, and work users don't see (scripts, CI,
 | Version | Date | Status |
 |---|---|---|
 | [Unreleased](#unreleased) | | In progress |
-| [netplay.25](#netplay25) | 2026-12-22 | Tagged; not published yet |
+| [netplay.25](#netplay25) | 2026-12-22 | [Published](https://github.com/rhellxt/RomP-Netplay/releases/tag/v0.25.0-netplay.25) |
 | [netplay.24](#netplay24) | 2026-12-22 | Tagged, not published |
 | [netplay.23](#netplay23) | 2026-12-22 | Tagged, never published |
 | [netplay.20 and 21](#netplay20-and-21) | 2026-12-21 | Not published |
