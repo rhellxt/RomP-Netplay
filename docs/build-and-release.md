@@ -69,7 +69,7 @@ The AppImage uses the same repository for AppImageUpdate (`APPIMAGE_UPDATE` in t
 | Workflow | When it runs | What it does |
 |---|---|---|
 | CI | push to `main`, PR | Formatting, clippy, tests (Linux, Windows, macOS), dependencies, spelling |
-| Release | `v*` tag | Builds, tests each package and publishes a pre-release |
+| Release | `v*` tag | Builds for Linux and Windows, tests each package and publishes a pre-release |
 | Build | by hand | Only builds; artifacts are on the run's page |
 | Nightly | by hand | Replaces the `nightly` pre-release |
 | Test the AppImage | PR that touches packaging | Builds and tests the AppImage |
@@ -80,6 +80,8 @@ Action versions are locked in `.github/workflows/actions.lock`. After changing o
 
 ## When a release fails
 
-Publishing requires **every** job to pass, the macOS one included. If one failed for a passing
+Publishing requires **every** job to pass. macOS isn't part of it: this fork publishes no macOS
+package, and GitHub often has no macOS machine free. CI still tests macOS, so a CI run whose only
+failure is "The job was not acquired by Runner" on macOS doesn't stop a release. If one failed for a passing
 reason, use *Re-run failed jobs* on the run's page (or `gh run rerun <id> --failed`). If the fix
 needs a code change, raise `NETPLAY_VERSION`; don't move the tag.

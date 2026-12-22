@@ -75,14 +75,13 @@ Checked on 2026-12-22:
 - **Builds up to `netplay.23` look for updates in the original RomP.** When it releases a version
   above 0.25.0, those installs will offer an update **without Netplay**. Decline it and install the
   newest version from [Releases](https://github.com/rhellxt/RomP-Netplay/releases) by hand. From
-  `netplay.24` on, the app only asks this repository and ignores versions without the `-netplay.N`
+  `netplay.25` on, the app only asks this repository and ignores versions without the `-netplay.N`
   suffix.
-- **`v0.25.0-netplay.23` has a tag but no release:** GitHub provided no macOS machine within 15
-  minutes, so publishing didn't run. Its changes are part of `netplay.24`.
-- **CI and releases can fail for lack of a macOS machine.** GitHub cancels a job that gets no machine
-  in about 15 minutes ("The job was not acquired by Runner"). It happened to the CI of `netplay.24`,
-  whose Linux and Windows jobs passed, and then to its release, which wasn't published. A release needs the macOS job even though no macOS package is
-  published; see [When a release fails](build-and-release.md#when-a-release-fails).
+- **`netplay.23` and `netplay.24` have tags but no release:** GitHub provided no macOS machine within
+  15 minutes, so publishing didn't run. Their changes are part of `netplay.25`, and releases no longer
+  build for macOS.
+- **CI can fail for lack of a macOS machine** ("The job was not acquired by Runner"). It says nothing
+  about the code: check the other jobs, and run the failed one again later.
 - **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
 - **The emulator's network isn't blocked on Linux or Windows**, only on macOS
   ([details](architecture.md#emulator-sandbox)).

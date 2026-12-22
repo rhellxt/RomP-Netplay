@@ -25,6 +25,19 @@ jobs:
     permissions:
       contents: read
 
+  smoke-macos:
+    needs: build
+    uses: ./.github/workflows/smoke-package.yml
+    permissions:
+      contents: read
+    with:
+      name: macOS
+      os: macos-latest
+      container: ''
+      package: ''
+      cores: apple/osx/arm64
+      library: dylib
+
   publish:
     needs: build
     runs-on: ubuntu-latest

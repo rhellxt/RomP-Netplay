@@ -32,6 +32,8 @@ jobs:
       contents: read
     with:
       version: ${{ github.ref_name }}
+      # This fork publishes no macOS package, and GitHub often has no macOS machine to spare.
+      skip_macos: true
 
   smoke:
     needs: build
@@ -57,9 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # CI can't sign or notarize; make upload-signed adds the Mac zip.
         run: |
-          rm -f dist/*-macos-*
           make release-notes VERSION="${GITHUB_REF_NAME#v}" > notes.md
           # scripts/create-release.sh may have created the release already, from a local build.
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then

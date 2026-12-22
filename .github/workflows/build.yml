@@ -9,6 +9,9 @@ on:
       appimage_only:
         type: boolean
         default: false
+      skip_macos:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version:
@@ -34,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         # Build Linux packages on the oldest supported Ubuntu LTS.
-        os: ${{ fromJSON(inputs.windows_only && '["windows-latest"]' || inputs.appimage_only && '["ubuntu-22.04"]' || '["macos-latest","ubuntu-22.04","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.windows_only && '["windows-latest"]' || inputs.appimage_only && '["ubuntu-22.04"]' || inputs.skip_macos && '["ubuntu-22.04","windows-latest"]' || '["macos-latest","ubuntu-22.04","windows-latest"]') }}
     defaults:
       run:
         shell: bash
