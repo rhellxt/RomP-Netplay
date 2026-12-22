@@ -74,7 +74,8 @@ On every code change, without asking:
 
 1. Run checks in proportion to the change (table above).
 2. In the same batch, update the documentation it affects: `docs/*.md`, this file, `README.md` and,
-   if users would notice the change, the `[Unreleased]` section of `CHANGELOG.md`.
+   if users would notice the change, the `[Unreleased]` section of `CHANGELOG.md`. Every change also
+   goes in the [release notes](#release-notes-automatic).
 3. Make **small commits**, one subject each, with an imperative title that says what changes. Add
    files by name; don't use `git add -A`.
 4. Run `git pull --rebase` and `git push`.
@@ -97,6 +98,21 @@ A fix isn't finished until the documentation matches it. In the same batch as th
 
 A problem found but not fixed goes in Known problems too, with its cause and a workaround. Only call
 something fixed after checking it; until then, write what is still missing.
+
+### Release notes (automatic)
+
+`docs/release-notes.md` is the project's timeline: every version and every change, internal ones
+included. `CHANGELOG.md` has only what users notice in published versions.
+
+1. **With each change**, add a line under *Unreleased*: the area in bold, then what changed in plain
+   words. Related commits share one line; corrections to unreleased work don't need their own.
+2. **When raising `NETPLAY_VERSION`**, turn *Unreleased* into `## netplay.N` with the date and a one-line
+   summary, add the commit links (`git log --oneline <previous tag>..`), add its row to the table and
+   leave a new, empty *Unreleased*.
+3. **When the release finishes**, set its status in the table: published, with the link, or not
+   published, with the reason in its section.
+
+`scripts/create-release.sh` refuses a version that has no section there.
 
 ### Branches and pull requests (automatic)
 
@@ -169,4 +185,5 @@ output and commit messages. Talk to the developer in the chat in Brazilian Portu
 | [docs/development.md](docs/development.md) | test, translate, use environment variables |
 | [docs/build-and-release.md](docs/build-and-release.md) | build packages, version, publish, understand CI |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | diagnose a problem; known problems |
+| [docs/release-notes.md](docs/release-notes.md) | see or record what changed, version by version |
 | [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | see history, privacy, contributing |
