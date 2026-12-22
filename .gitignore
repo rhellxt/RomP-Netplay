@@ -5,3 +5,5 @@
 crates/romp-app/translations/xx/
 
 .DS_Store
+/logs/
+__pycache__/
