@@ -11,6 +11,7 @@ version, including those never published, and work users don't see (scripts, CI,
 | Version | Date | Status |
 |---|---|---|
 | [Unreleased](#unreleased) | | In progress |
+| [netplay.25](#netplay25) | 2026-12-22 | Tagged; not published yet |
 | [netplay.24](#netplay24) | 2026-12-22 | Tagged, not published |
 | [netplay.23](#netplay23) | 2026-12-22 | Tagged, never published |
 | [netplay.20 and 21](#netplay20-and-21) | 2026-12-21 | Not published |
@@ -22,12 +23,22 @@ All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no 
 
 ## Unreleased
 
+Nothing yet.
+
+## netplay.25
+
+2026-12-22. The first version published since netplay.19: it brings everything in netplay.20 to 24.
+
+- **Release:** macOS is no longer part of releases. It isn't published, and the lack of a macOS machine
+  had stopped netplay.23 and 24 ([`2ba3d12`](https://github.com/rhellxt/RomP-Netplay/commit/2ba3d12)).
 - **Docs:** rule to update the documentation, known problems included, whenever a problem is fixed
   ([`ce732e5`](https://github.com/rhellxt/RomP-Netplay/commit/ce732e5)).
 - **Docs:** the shortage of macOS machines in CI, and AppImages that don't open with a double click on
   GNOME ([`554066f`](https://github.com/rhellxt/RomP-Netplay/commit/554066f)).
-- **Docs:** this timeline, and the rule that keeps it up to date.
-- **Release script:** refuses to publish a version that isn't in this timeline.
+- **Docs:** this timeline ([`4bbe6c8`](https://github.com/rhellxt/RomP-Netplay/commit/4bbe6c8), [`4a9b89c`](https://github.com/rhellxt/RomP-Netplay/commit/4a9b89c)) and the rule that keeps it up to date
+  ([`a6ff2c0`](https://github.com/rhellxt/RomP-Netplay/commit/a6ff2c0)).
+- **Release script:** refuses to publish a version that isn't in this timeline
+  ([`7fbec18`](https://github.com/rhellxt/RomP-Netplay/commit/7fbec18)).
 
 ## netplay.24
 

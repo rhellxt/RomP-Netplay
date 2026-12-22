@@ -4,6 +4,30 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.25.0-netplay.25] - 2026-12-22
+
+> **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.
+
+The first release since netplay.19. It includes everything listed under netplay.23 and netplay.24, which were tagged but never published.
+
+> **Update by hand from netplay.23 or older:** those versions look for updates in the original RomP, which has no Netplay. Don't accept the update they offer; download this version instead. From this one on, updates come from RomP Netplay.
+
+### Added
+
+- **Voice chat** between RomP and browsers, with a microphone selector, noise gate and an overlay showing who is speaking.
+- Player tags (`P1` to `P4`) in the chat, and a screen for when the Host ends the stream.
+- **1-click FFmpeg download** on Windows for GPU encoding, and the screen stays awake while playing.
+- Linux scripts to install the build environment, build and publish, plus documentation in `docs/`.
+
+### Changed
+
+- Opening the game menu or the chat no longer pauses the game. Use **Pause** to pause it.
+- Guests start at 20% volume.
+
+### Fixed
+
+- The update check follows RomP Netplay's own releases and ignores the original RomP's.
+
 ## [0.25.0-netplay.24] - 2026-12-22
 
 > **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.
