@@ -1309,32 +1309,32 @@ msgid "Players in room:"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Voice chat"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Mic: On"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Mic: Off"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Microphone"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Mic volume"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-#: crates/romp-app/ui/netplay_guest.slint
+#: crates/romp-app/ui/game.slint
 msgid "Noise gate"
 msgstr ""
 
