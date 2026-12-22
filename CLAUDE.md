@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-O arquivo principal de instruções deste projeto é o **GEMINI.md**. Leia-o por inteiro antes de
-qualquer tarefa e siga tudo o que ele determina; se o conteúdo não aparecer abaixo, abra o arquivo.
+This project's main instruction file is **GEMINI.md**. Read it in full before any task and follow
+everything it says; if its content doesn't appear below, open the file.
 
 @GEMINI.md
 
-Não duplique regras aqui: qualquer mudança de instrução vai no GEMINI.md ou em `docs/*.md`.
+Don't duplicate rules here: any change to the instructions goes in GEMINI.md or `docs/*.md`.

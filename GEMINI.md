@@ -1,153 +1,156 @@
-# RomP Netplay: guia do projeto para modelos de IA
+# RomP Netplay: project guide for AI models
 
-Arquivo principal de instruções. Contém só o essencial; os detalhes ficam em `docs/*.md` e devem
-ser lidos **apenas quando a tarefa pedir** (veja o [índice](#índice-da-documentação)).
+The main instruction file. It holds only the essentials; details live in `docs/*.md` and should be
+read **only when the task calls for them** (see the [index](#documentation-index)).
 
-## O que é
+## What it is
 
-Aplicativo desktop em Rust (Linux e Windows; o código também compila no macOS) que joga a
-biblioteca de um servidor [RomM](https://romm.app). É um fork do
-[RomP](https://github.com/RompEmu/RomP) que acrescenta **Netplay por streaming WebRTC**: o Host
-roda o jogo e transmite vídeo H.264 e áudio Opus; os Guests, em outro RomP ou no navegador, só
-assistem e enviam os controles. Não há lockstep nem rollback.
+A desktop app in Rust (Linux and Windows; the code also builds on macOS) that plays the library of a
+[RomM](https://romm.app) server. It is a fork of [RomP](https://github.com/RompEmu/RomP) that adds
+**Netplay over WebRTC streaming**: the Host runs the game and streams H.264 video and Opus audio;
+the Guests, in another RomP or in a browser, only watch and send their controls. There is no
+lockstep or rollback.
 
-- Repositório: `rhellxt/RomP-Netplay`, branch principal `main`. Upstream: `RompEmu/RomP`.
-- Versão: `version` em `Cargo.toml` + `NETPLAY_VERSION` em `crates/romp-netplay/src/lib.rs`
-  (ex.: `0.25.0-netplay.24`).
-- Estado: protótipo ativo. Licença GPL-3.0-or-later.
+- Repository: `rhellxt/RomP-Netplay`, main branch `main`. Upstream: `RompEmu/RomP`.
+- Version: `version` in `Cargo.toml` + `NETPLAY_VERSION` in `crates/romp-netplay/src/lib.rs`
+  (e.g. `0.25.0-netplay.24`).
+- Status: active prototype. License: GPL-3.0-or-later.
 
-## Comandos
+## Commands
 
-| Objetivo | Comando |
+| Goal | Command |
 |---|---|
-| Instalar todo o ambiente (Ubuntu/Debian) | `scripts/instalar-ambiente.sh` (`--dev` inclui as ferramentas de checagem) |
-| Conferir o ambiente sem instalar | `scripts/instalar-ambiente.sh --verificar` |
-| Compilar e abrir | `scripts/compilar.sh --executar` |
-| Compilar e gerar pacotes em `dist/` | `scripts/compilar.sh` |
-| Publicar release pelo CI (recomendado) | `scripts/criar-release.sh --ci` |
-| Publicar release com `dist/` local | `scripts/criar-release.sh` |
-| Ensaiar uma release | `scripts/criar-release.sh --simular` |
-| Testes do Netplay | `ROMP_NETPLAY_DISABLE_HW=1 cargo test -p romp-netplay --locked` |
-| Checagem rápida | `cargo fmt --all --check && cargo clippy -p <crate> --all-targets --locked -- -D warnings` |
-| Tudo o que o CI confere | `LC_ALL=C ROMP_NETPLAY_DISABLE_HW=1 make check` |
+| Install the whole environment (Ubuntu/Debian) | `scripts/install-environment.sh` (`--dev` adds the checking tools) |
+| Check the environment without installing | `scripts/install-environment.sh --check` |
+| Build and open | `scripts/build.sh --run` |
+| Build and package into `dist/` | `scripts/build.sh` |
+| Publish a release through CI (recommended) | `scripts/create-release.sh --ci` |
+| Publish a release from the local `dist/` | `scripts/create-release.sh` |
+| Rehearse a release | `scripts/create-release.sh --dry-run` |
+| Netplay tests | `ROMP_NETPLAY_DISABLE_HW=1 cargo test -p romp-netplay --locked` |
+| Quick check | `cargo fmt --all --check && cargo clippy -p <crate> --all-targets --locked -- -D warnings` |
+| Everything CI checks | `LC_ALL=C ROMP_NETPLAY_DISABLE_HW=1 make check` |
 
-`ROMP_NETPLAY_DISABLE_HW=1` é necessário nos testes em máquinas com GPU: dois testes de H.264
-esperam o primeiro quadro na hora, e o encoder por GPU o entrega com atraso. `LC_ALL=C` mantém a
-ordem dos templates de tradução igual à do CI.
+Tests need `ROMP_NETPLAY_DISABLE_HW=1` on computers with a GPU: two H.264 tests expect the first
+frame at once, and the GPU encoder delivers it late. `LC_ALL=C` keeps the translation templates in
+the same order as CI.
 
-## Mapa do código
+## Code map
 
-| Caminho | Papel |
+| Path | Role |
 |---|---|
-| `crates/romp-app` | Interface (Slint, em `ui/`), RomM, biblioteca, saves, atualização, telas de Netplay |
-| `crates/romp-runner` | Processo filho isolado que carrega o emulador (core libretro) |
-| `crates/romp-proto` | Mensagens e memória compartilhada (quadros e áudio) entre app e runner |
-| `crates/romp-netplay` | Sinalização Socket.IO, WebRTC, codificação, controles remotos, voz |
-| `crates/romp-libretro`, `crates/romp-cheevos` | API libretro; RetroAchievements (rcheevos embutido) |
-| `scripts/` | Ambiente, compilação, release e o patch do servidor RomM |
-| `packaging/`, `Makefile`, `.github/workflows/` | Pacotes, alvos de build e CI |
+| `crates/romp-app` | Interface (Slint, in `ui/`), RomM, library, saves, updates, Netplay screens |
+| `crates/romp-runner` | Sandboxed child process that loads the emulator (libretro core) |
+| `crates/romp-proto` | Messages and shared memory (frames and audio) between app and runner |
+| `crates/romp-netplay` | Socket.IO signaling, WebRTC, encoding, remote controls, voice |
+| `crates/romp-libretro`, `crates/romp-cheevos` | libretro API; RetroAchievements (bundled rcheevos) |
+| `scripts/` | Environment, build, release and the RomM server patch |
+| `packaging/`, `Makefile`, `.github/workflows/` | Packages, build targets and CI |
 
-Pontos de entrada do Netplay: `crates/romp-app/src/play.rs` (Host dentro do jogo),
+Netplay entry points: `crates/romp-app/src/play.rs` (Host, inside the game),
 `crates/romp-app/src/netplay_guest.rs` (Guest), `crates/romp-app/src/app/game.rs` (lobby),
 `crates/romp-netplay/src/{host,guest,media,signaling}.rs`.
 
-## Invariantes
+## Invariants
 
-1. O formato das mensagens de rede é o do RomM 5.5.x e do EmulatorJS. Mudá-lo quebra o jogo com o
-   navegador; veja `docs/netplay.md` antes de tocar em `protocol.rs`, `input.rs` ou `socketio.rs`.
-2. Rede, WebRTC e codificação ficam no `romp-app`; nada disso entra no `romp-runner`.
-3. A codificação nunca bloqueia a emulação: só o quadro mais recente é mantido.
-4. O índice do jogador vem da ordem das chaves de `users-updated`; não ordene o roster.
-5. O player web fica dentro de `scripts/patch_romm_netplay_token.py`. Mudança no protocolo de
-   DataChannel, voz ou chat precisa ser feita também lá.
-6. Texto de interface usa `@tr`/`tr!`. Ao mudar algum, rode `LC_ALL=C make translations` e inclua
-   os `.pot` no commit.
-7. O atualizador só pode consultar `rhellxt/RomP-Netplay` e só aceita versões `X.Y.Z-netplay.N`. Ao
-   trazer código do upstream, não deixe `updates.rs` nem `APPIMAGE_UPDATE` (`Makefile`) voltarem a
-   apontar para `RompEmu/RomP`: os usuários perderiam o Netplay.
+1. The network messages are those of RomM 5.5.x and EmulatorJS. Changing them breaks play with the
+   browser; read `docs/netplay.md` before touching `protocol.rs`, `input.rs` or `socketio.rs`.
+2. Networking, WebRTC and encoding stay in `romp-app`; none of it goes into `romp-runner`.
+3. Encoding never blocks emulation: only the newest frame is kept.
+4. A player's index comes from the key order in `users-updated`; don't sort the roster.
+5. The web player lives inside `scripts/patch_romm_netplay_token.py`. A change to the DataChannel,
+   voice or chat protocol has to be made there too.
+6. Interface text uses `@tr`/`tr!`. After changing any, run `LC_ALL=C make translations` and commit
+   the `.pot` files.
+7. The updater may only ask `rhellxt/RomP-Netplay`, and only accepts `X.Y.Z-netplay.N` versions.
+   When bringing in upstream code, don't let `updates.rs` or `APPIMAGE_UPDATE` (`Makefile`) go back
+   to `RompEmu/RomP`: users would lose Netplay.
 
-## Regras de trabalho
+## Working rules
 
-### Commits, push e documentação (automático)
+### Commits, push and documentation (automatic)
 
-A cada modificação de código, sem perguntar:
+On every code change, without asking:
 
-1. Rode as checagens proporcionais à mudança (tabela acima).
-2. Atualize na mesma leva a documentação afetada: `docs/*.md`, este arquivo, `README.md` e, se o
-   usuário final notar a mudança, a seção `[Unreleased]` do `CHANGELOG.md`.
-3. Faça **commits pequenos**, um assunto por commit, título no imperativo dizendo o que muda.
-   Adicione os arquivos pelo nome; não use `git add -A`.
-4. Faça `git pull --rebase` e `git push`.
-5. Confira o CI do commit (`gh run list`) e corrija o que a mudança tiver quebrado.
+1. Run checks in proportion to the change (table above).
+2. In the same batch, update the documentation it affects: `docs/*.md`, this file, `README.md` and,
+   if users would notice the change, the `[Unreleased]` section of `CHANGELOG.md`.
+3. Make **small commits**, one subject each, with an imperative title that says what changes. Add
+   files by name; don't use `git add -A`.
+4. Run `git pull --rebase` and `git push`.
+5. Check the commit's CI (`gh run list`) and fix what the change broke.
 
-Não acrescente coautoria nem crédito a ferramenta ou modelo de IA nos commits (`CONTRIBUTING.md`).
+Don't add a co-author or any other credit for an AI tool or model to commits (`CONTRIBUTING.md`).
 
-### Branches e pull requests (automático)
+### Branches and pull requests (automatic)
 
-- Mudança pequena vai direto na `main`. Use branch para trabalho longo, arriscado ou quando pedido.
-- O modelo abre o PR, revisa o próprio diff, acompanha o CI, corrige falhas e faz o merge com
-  `gh pr merge --squash --delete-branch` quando o CI estiver verde, sem consultar o desenvolvedor.
-  Isto substitui, neste fork, a regra do `CONTRIBUTING.md` herdada do upstream sobre agentes
-  abrirem PRs. PRs para `RompEmu/RomP` continuam seguindo a regra de lá.
-- O GitHub não deixa o autor aprovar o próprio PR. Se a proteção do branch exigir aprovação de
-  outra pessoa, avise; não contorne a proteção.
+- Small changes go straight to `main`. Use a branch for long or risky work, or when asked to.
+- The model opens the PR, reviews its own diff, follows CI, fixes failures and merges with
+  `gh pr merge --squash --delete-branch` once CI is green, without consulting the developer. In this
+  fork that replaces the rule about agents opening PRs that `CONTRIBUTING.md` inherited from
+  upstream. PRs to `RompEmu/RomP` still follow the rule there.
+- GitHub doesn't let authors approve their own PRs. If branch protection requires someone else's
+  approval, say so; don't work around the protection.
 
-### Conflitos
+### Conflicts
 
-Resolva sozinho, preservando a intenção dos dois lados, e rode os testes depois. Em `Cargo.lock`
-e `.pot`, gere o arquivo de novo em vez de editar as marcas de conflito.
+Resolve them yourself, keeping the intent of both sides, and run the tests afterwards. For
+`Cargo.lock` and `.pot` files, generate the file again instead of editing the conflict markers.
 
-### Quando perguntar
+### When to ask
 
-Pergunte ao desenvolvedor, por prompt, com opções e uma recomendação, só quando houver uma decisão
-real: comportamento do produto, quebra de compatibilidade, perda de dados, conflito em que os dois
-lados não podem coexistir, ou publicação de uma release não pedida. Detalhe técnico com solução
-convencional não é motivo para perguntar.
+Ask the developer, through a prompt with options and a recommendation, only when there is a real
+decision to make: product behavior, a compatibility break, data loss, a conflict whose two sides
+can't coexist, or publishing a release nobody asked for. A technical detail with a conventional
+solution is no reason to ask.
 
-### Limites
+### Limits
 
-- Nunca faça `push --force` na `main`, não mova tags publicadas e não descarte trabalho alheio.
-- Nunca coloque tokens (`rmm_...`), senhas, chaves ou endereços privados em commits ou logs.
+- Never `push --force` to `main`, never move published tags, never discard someone else's work.
+- Never put tokens (`rmm_...`), passwords, keys or private addresses in commits or logs.
 
-### Robustez: o processo não pode abortar
+### Robustness: the process must not abort
 
-- Código de produção novo não usa `unwrap()`, `expect()`, `panic!` nem indexação sem checagem em
-  dados externos. Devolva `Result` e trate no ponto em que há o que fazer.
-- Toda operação que pode falhar (rede, GPU, áudio, disco, processo externo) precisa de um
-  **fallback** ou de um erro tratado que mantenha o app aberto. Modelos a seguir: GPU → OpenH264
-  em `media.rs`; servidores ICE do RomM → STUN público em `host.rs`; som indisponível → Guest mudo
-  em `netplay_guest.rs`.
-- Falha de um Guest não derruba a sala; falha do Netplay não derruba o jogo.
-- Defina timeout para toda espera de rede.
-- Fallback não esconde erro: registre-o e, se o usuário perceber o efeito, mostre na interface.
-- Nos scripts, etapa opcional avisa e continua; etapa obrigatória para com mensagem clara. Uma
-  compilação que falhou nunca é publicada.
+- New production code doesn't use `unwrap()`, `expect()`, `panic!` or unchecked indexing on external
+  data. Return a `Result` and handle it where something can be done about it.
+- Anything that can fail (network, GPU, audio, disk, external process) needs a **fallback** or a
+  handled error that keeps the app open. Models to follow: GPU → OpenH264 in `media.rs`; RomM's ICE
+  servers → public STUN in `host.rs`; no sound output → muted Guest in `netplay_guest.rs`.
+- One Guest failing doesn't take down the room; Netplay failing doesn't take down the game.
+- Put a timeout on every network wait.
+- A fallback doesn't hide the error: log it and, if the user would notice the effect, show it.
+- In scripts, an optional step warns and goes on; a required step stops with a clear message. A
+  failed build is never published.
 
 ### Logs
 
-- Use `tracing` (`error!`, `warn!`, `info!`, `debug!`), nunca `println!`.
-- `error!`: a função pedida não aconteceu. `warn!`: houve fallback ou degradação. `info!`: mudança
-  de estado (sala aberta, peer conectado, encoder escolhido). `debug!`: repetitivo, por pacote.
-- Inclua contexto em campos (`peer_sid`, `room`, `error = %err`). Nada de log por quadro em `info`.
-- Scripts gravam em `logs/` (ignorado pelo git) por meio de `scripts/lib/comum.sh`.
+- Use `tracing` (`error!`, `warn!`, `info!`, `debug!`), never `println!`.
+- `error!`: what was asked for didn't happen. `warn!`: a fallback or degradation. `info!`: a change
+  of state (room opened, peer connected, encoder chosen). `debug!`: repetitive, per packet.
+- Put context in fields (`peer_sid`, `room`, `error = %err`). No per-frame logging at `info`.
+- Scripts write to `logs/` (ignored by git) through `scripts/lib/common.sh`.
 
-## Manutenção desta documentação
+## Language
 
-- Este arquivo **não pode passar de 40.000 caracteres** (`wc -m GEMINI.md`). Ao crescer, mova o
-  detalhe para `docs/` e deixe aqui uma linha e o link.
-- Todo documento novo em `docs/` entra no índice abaixo.
-- Documentação em português; código, comentários e mensagens de log em inglês, como já são.
-- Documente o que o código faz, conferindo no código, e não o que se pretende.
+Everything in the repository is in **English**: documentation, code, comments, log messages, script
+output and commit messages. Talk to the developer in the chat in Brazilian Portuguese.
 
-## Índice da documentação
+## Keeping this documentation
 
-| Documento | Leia quando for |
+- This file **must not exceed 40,000 characters** (`wc -m GEMINI.md`). When it grows, move detail to
+  `docs/` and leave one line and the link here.
+- Every new document in `docs/` goes in the index below.
+- Document what the code does, checked against the code, not what is intended.
+
+## Documentation index
+
+| Document | Read it to |
 |---|---|
-| [docs/instalacao.md](docs/instalacao.md) | instalar o ambiente ou o app, em qualquer sistema |
-| [docs/arquitetura.md](docs/arquitetura.md) | entender processos, IPC, sandbox, dados em disco |
-| [docs/netplay.md](docs/netplay.md) | mexer em sinalização, WebRTC, codificação, voz ou controles |
-| [docs/servidor-romm.md](docs/servidor-romm.md) | preparar o RomM, o patch, TURN ou o lobby web |
-| [docs/desenvolvimento.md](docs/desenvolvimento.md) | testar, traduzir, usar variáveis de ambiente |
-| [docs/compilacao-e-release.md](docs/compilacao-e-release.md) | compilar pacotes, versionar, publicar, entender o CI |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | diagnosticar um problema; problemas conhecidos |
-| [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | histórico, privacidade, contribuição (em inglês) |
+| [docs/installation.md](docs/installation.md) | install the environment or the app, on any system |
+| [docs/architecture.md](docs/architecture.md) | understand processes, IPC, the sandbox, data on disk |
+| [docs/netplay.md](docs/netplay.md) | work on signaling, WebRTC, encoding, voice or controls |
+| [docs/romm-server.md](docs/romm-server.md) | set up RomM, the patch, TURN or the web lobby |
+| [docs/development.md](docs/development.md) | test, translate, use environment variables |
+| [docs/build-and-release.md](docs/build-and-release.md) | build packages, version, publish, understand CI |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | diagnose a problem; known problems |
+| [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | see history, privacy, contributing |
