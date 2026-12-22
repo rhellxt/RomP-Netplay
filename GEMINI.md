@@ -13,7 +13,7 @@ assistem e enviam os controles. Não há lockstep nem rollback.
 
 - Repositório: `rhellxt/RomP-Netplay`, branch principal `main`. Upstream: `RompEmu/RomP`.
 - Versão: `version` em `Cargo.toml` + `NETPLAY_VERSION` em `crates/romp-netplay/src/lib.rs`
-  (ex.: `0.25.0-netplay.23`).
+  (ex.: `0.25.0-netplay.24`).
 - Estado: protótipo ativo. Licença GPL-3.0-or-later.
 
 ## Comandos

@@ -50,6 +50,17 @@ No modo local, criar a release cria a tag e isso também dispara o workflow **Re
 a release pronta, substitui os pacotes Linux pelos do CI e acrescenta o do Windows. Se o upload local
 cair no meio, rode o script de novo.
 
+## Atualização automática
+
+O app consulta uma vez por dia as releases de `rhellxt/RomP-Netplay` (`updates.rs`), inclusive as
+pré-releases, e oferece a de maior versão. Para uma release ser encontrada:
+
+- a tag precisa ser `vX.Y.Z-netplay.N`; qualquer outra, como `nightly` ou `v0.26.0`, é ignorada;
+- os pacotes precisam manter os nomes gerados pelo `Makefile` com `VERSION` igual à tag. Sem o pacote
+  do sistema do usuário, o app só abre a página da release.
+
+O AppImage usa o mesmo repositório para o AppImageUpdate (`APPIMAGE_UPDATE` no `Makefile`).
+
 ## Workflows
 
 | Workflow | Quando roda | O que faz |

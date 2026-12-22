@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/base-RomP%20v0.25.0-blue" alt="Baseado no RomP v0.25.0">
-  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.23-6f42c1" alt="Versão do Netplay">
+  <img src="https://img.shields.io/badge/netplay-v0.25.0--netplay.24-6f42c1" alt="Versão do Netplay">
   <a href="https://romm.app"><img src="https://img.shields.io/badge/RomM-5.5%2B-8b5cf6" alt="RomM 5.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-green" alt="Licença: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/estado-prot%C3%B3tipo%20ativo-orange" alt="Estado: protótipo ativo">
@@ -148,7 +148,7 @@ Detalhes: **[docs/arquitetura.md](docs/arquitetura.md)** e **[docs/netplay.md](d
 | Mostra `CPU · OpenH264` com GPU disponível | Instale o `ffmpeg` e reinicie o RomP |
 | Vídeo travando | Reduza **Stream quality** |
 | AppImage reclama de FUSE | `./RomP-*.AppImage --appimage-extract-and-run` |
-| Aviso de nova versão do RomP | Recuse: ele leva ao RomP original, sem Netplay |
+| Aviso de nova versão em `netplay.23` ou anterior | Recuse: ele leva ao RomP original, sem Netplay. Baixe em [Releases](https://github.com/rhellxt/RomP-Netplay/releases) |
 
 Os logs ficam em `~/.local/share/Romp/logs/romp.log` (Linux) ou
 `%LOCALAPPDATA%\Romp\logs\romp.log` (Windows). Lista completa e problemas conhecidos:

@@ -4,6 +4,20 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.25.0-netplay.24] - 2026-12-22
+
+> **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.
+
+This release also brings everything listed under netplay.23, which was tagged but never published.
+
+### Added
+
+- Linux scripts that install the whole build environment, build every package and publish releases, plus documentation in Portuguese.
+
+### Fixed
+
+- The update check now follows RomP Netplay's own releases. It used to follow the original RomP, whose next version would have replaced this one and removed Netplay. Builds up to netplay.23 still do: don't accept their update offer, and install this version by hand.
+
 ## [0.25.0-netplay.23] - 2026-12-22
 
 > **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.

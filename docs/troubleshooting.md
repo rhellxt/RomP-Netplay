@@ -71,14 +71,13 @@ Para isolar GPU: `ROMP_NETPLAY_DISABLE_HW=1`. Para isolar o servidor: exemplo `p
 
 Conferidos em 2026-12-22:
 
-- **A atualização automática aponta para o upstream.** `updates.rs` consulta `RompEmu/RomP`, e o
-  AppImage traz o mesmo endereço no zsync. Quando o RomP original lançar uma versão maior que a
-  deste fork, o app vai oferecer uma atualização **sem Netplay**. Até isso mudar, recuse o aviso e
-  baixe em [Releases](https://github.com/rhellxt/RomP-Netplay/releases).
-- **`v0.25.0-netplay.23` tem tag, mas não tem release:** o job do macOS foi cancelado e a publicação
-  não rodou. A última release publicada é a `netplay.19`.
-- **O CI da `main` falha em `translations-check`:** `romp-app.pot` está desatualizado em seis linhas
-  de referência. `LC_ALL=C make translations` corrige.
+- **Versões até a `netplay.23` procuram atualizações no RomP original.** Quando ele lançar uma versão
+  maior que 0.25.0, essas instalações vão oferecer uma atualização **sem Netplay**. Recuse e instale
+  à mão a versão mais nova de [Releases](https://github.com/rhellxt/RomP-Netplay/releases). A partir
+  da `netplay.24`, o app consulta só este repositório e ignora versões sem o
+  sufixo `-netplay.N`.
+- **`v0.25.0-netplay.23` tem tag, mas não tem release:** o GitHub não forneceu máquina macOS em 15
+  minutos e a publicação não rodou. O conteúdo dela saiu na `netplay.24`.
 - **Dois testes de H.264 falham em máquinas com encoder de GPU** (veja a tabela acima).
 - **O emulador não tem a rede bloqueada no Linux nem no Windows**, só no macOS
   ([detalhes](arquitetura.md#sandbox-do-emulador)).

@@ -38,7 +38,7 @@ ROMP_DATA_DIR=/tmp/romp-guest target/release/romp &
 | `ROMP_NO_SANDBOX` | Desliga o sandbox. Só para diagnóstico |
 | `ROMP_SANDBOX_PERMISSIVE_READ` | Libera leitura em qualquer pasta. Só para diagnóstico |
 | `ROMP_SANDBOX_PERMISSIVE_MACH` | macOS: libera serviços Mach. Só para diagnóstico |
-| `ROMP_PRETEND_VERSION`, `ROMP_RTL` | Só em builds de debug: finge outra versão; interface da direita para a esquerda |
+| `ROMP_PRETEND_VERSION`, `ROMP_RTL` | Só em builds de debug: finge outra versão (ex.: `0.25.0-netplay.1`); interface da direita para a esquerda |
 
 As variáveis `ROMP_NO_SANDBOX`, `ROMP_SANDBOX_*` e afins valem se tiverem qualquer valor, até `0`.
 
@@ -61,5 +61,5 @@ git fetch upstream
 git switch -c atualiza-upstream && git merge upstream/main
 ```
 
-Confira com atenção `play.rs`, `game.slint`, `session.rs`, `Makefile` e `release.yml`, que têm
+Confira com atenção `updates.rs`, `play.rs`, `game.slint`, `session.rs`, `Makefile` e `release.yml`, que têm
 alterações deste fork, e mantenha `NETPLAY_VERSION`.
