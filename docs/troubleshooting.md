@@ -81,7 +81,7 @@ Checked on 2026-12-22:
   minutes, so publishing didn't run. Its changes are part of `netplay.24`.
 - **CI and releases can fail for lack of a macOS machine.** GitHub cancels a job that gets no machine
   in about 15 minutes ("The job was not acquired by Runner"). It happened to the CI of `netplay.24`,
-  whose Linux and Windows jobs passed. A release needs the macOS job even though no macOS package is
+  whose Linux and Windows jobs passed, and then to its release, which wasn't published. A release needs the macOS job even though no macOS package is
   published; see [When a release fails](build-and-release.md#when-a-release-fails).
 - **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
 - **The emulator's network isn't blocked on Linux or Windows**, only on macOS

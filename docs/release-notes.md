@@ -11,7 +11,7 @@ version, including those never published, and work users don't see (scripts, CI,
 | Version | Date | Status |
 |---|---|---|
 | [Unreleased](#unreleased) | | In progress |
-| [netplay.24](#netplay24) | 2026-12-22 | Tagged; not published yet |
+| [netplay.24](#netplay24) | 2026-12-22 | Tagged, not published |
 | [netplay.23](#netplay23) | 2026-12-22 | Tagged, never published |
 | [netplay.20 and 21](#netplay20-and-21) | 2026-12-21 | Not published |
 | [netplay.19](#netplay19) | 2026-12-21 | [Published](https://github.com/rhellxt/RomP-Netplay/releases/tag/v0.25.0-netplay.19) |
@@ -31,7 +31,8 @@ All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no 
 
 ## netplay.24
 
-2026-12-22. Safe updates, scripts and documentation.
+2026-12-22. Safe updates, scripts and documentation. The tag exists, but the first release run failed
+because GitHub had no macOS machine, so nothing was published.
 
 - **Fixed:** the update check follows this repository and ignores versions without `-netplay.N`. It
   used to follow the original RomP, whose next version would have removed Netplay ([`93b8272`](https://github.com/rhellxt/RomP-Netplay/commit/93b8272)).
