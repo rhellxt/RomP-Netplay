@@ -26,8 +26,10 @@ The script detects that and warns. They are fine for local use; to publish, pref
    upstream version is brought in.
 2. In `CHANGELOG.md`, add the section `## [0.25.0-netplay.N] - YYYY-MM-DD`; it becomes the release
    notes.
-3. Update the version badge in `README.md`.
-4. Commit, push and wait for a green CI on `main`.
+3. In [release-notes.md](release-notes.md), turn *Unreleased* into the section `## netplay.N`, with its
+   row in the table.
+4. Update the version badge in `README.md`.
+5. Commit, push and wait for a green CI on `main`.
 
 ## Publishing
 
@@ -42,8 +44,8 @@ scripts/create-release.sh --ci             # recommended
 | Each package tested before publishing | yes | no |
 | Needs a signed-in `gh` | no | yes (`gh auth login`) |
 
-Before publishing, the script requires no uncommitted files, a commit in `origin/main`, a CHANGELOG
-section, and a tag that is free or on the same commit. Locally it also requires packages from that
+Before publishing, the script requires no uncommitted files, a commit in `origin/main`, CHANGELOG and
+`docs/release-notes.md` sections, and a tag that is free or on the same commit. Locally it also requires packages from that
 commit, valid checksums and compatibility with Ubuntu 22.04 (`--allow-newer-glibc` waives the last).
 It asks for confirmation; `--yes` skips that.
 

@@ -17,7 +17,7 @@ Usage: scripts/create-release.sh [option...]
   -h, --help               This help
 
 The version comes from Cargo.toml + NETPLAY_VERSION (crates/romp-netplay/src/lib.rs) and needs
-a section in CHANGELOG.md.
+a section in CHANGELOG.md and in docs/release-notes.md.
 END
 }
 
@@ -67,6 +67,8 @@ git merge-base --is-ancestor HEAD origin/main 2>/dev/null ||
     problem "This commit isn't in origin/main yet; push it first."
 make -s release-notes VERSION="$VERSION" >"$NOTES" ||
     problem "CHANGELOG.md has no [$VERSION] section."
+grep -qxF "## ${VERSION#*-}" docs/release-notes.md ||
+    problem "docs/release-notes.md has no \"## ${VERSION#*-}\" section."
 
 # ^{} shows the commit of an annotated tag; a plain tag has only the first line.
 REMOTE_TAG=""
