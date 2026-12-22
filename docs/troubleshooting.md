@@ -47,6 +47,7 @@ To rule out the GPU: `ROMP_NETPLAY_DISABLE_HW=1`. To test the server alone: the 
 
 | Symptom | What to do |
 |---|---|
+| Double-clicking the AppImage does nothing (GNOME, Ubuntu's default) | Downloads aren't executable, and GNOME doesn't offer to run them as KDE does. Run `chmod +x RomP-*.AppImage` once per download, then right-click → *Run as a Program*, or run it in the terminal |
 | AppImage doesn't open and mentions FUSE | `--appimage-extract-and-run`, or `sudo apt install fuse3` |
 | `GLIBC_2.xx not found` | A system older than Ubuntu 22.04, or a binary built on a newer one. Use the one from Releases |
 | No window on X11 | `scripts/install-environment.sh --run-only` |
@@ -78,6 +79,10 @@ Checked on 2026-12-22:
   suffix.
 - **`v0.25.0-netplay.23` has a tag but no release:** GitHub provided no macOS machine within 15
   minutes, so publishing didn't run. Its changes are part of `netplay.24`.
+- **CI and releases can fail for lack of a macOS machine.** GitHub cancels a job that gets no machine
+  in about 15 minutes ("The job was not acquired by Runner"). It happened to the CI of `netplay.24`,
+  whose Linux and Windows jobs passed. A release needs the macOS job even though no macOS package is
+  published; see [When a release fails](build-and-release.md#when-a-release-fails).
 - **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
 - **The emulator's network isn't blocked on Linux or Windows**, only on macOS
   ([details](architecture.md#emulator-sandbox)).
