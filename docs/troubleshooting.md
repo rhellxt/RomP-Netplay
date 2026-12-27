@@ -82,10 +82,10 @@ Checked on 2026-12-22:
   build for macOS.
 - **CI can fail for lack of a macOS machine** ("The job was not acquired by Runner"). It says nothing
   about the code: check the other jobs, and run the failed one again later.
-- **CI fails in `cargo deny` with RUSTSEC-2026-0724** (found on 2026-12-27): a malformed D-Bus message
-  can disconnect `zbus` 5.x from the bus on Linux. Only `zbus` 6.9.0 has the fix, and Slint
-  (up to 1.19.1) and its accessibility libraries still require 5.x. Until they move to 6, check the other steps with
-  `make docs-check fmt-check typos workflows translations-check`.
+- **On Linux, another local program can cut RomP off from D-Bus** (RUSTSEC-2026-0724, in `zbus` 5.x),
+  which the keychain, the tray icon and accessibility use, until RomP restarts. Only `zbus` 6.9.0 has
+  the fix, and Slint (up to 1.19.1) still requires 5.x. `deny.toml` ignores the advisory meanwhile;
+  `cargo deny` fails once the exception is no longer needed.
 - **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
 - **The emulator's network isn't blocked on Linux or Windows**, only on macOS
   ([details](architecture.md#emulator-sandbox)).
