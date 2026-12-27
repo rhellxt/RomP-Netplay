@@ -67,7 +67,8 @@ order as CI.
 
 On every code change, without asking:
 
-1. Run checks in proportion to the change (table above).
+1. Run checks in proportion to the change (table above), and **always `make docs-check` before
+   pushing**: CI fails if a function or file in the code map was renamed or moved without updating it.
 2. In the same batch, update the documentation it affects: `docs/*.md`, this file, `README.md`, the
    [release notes](#release-notes-automatic) and, if users would notice the change, `[Unreleased]` in
    `CHANGELOG.md`.
