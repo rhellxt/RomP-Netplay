@@ -23,7 +23,22 @@ All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no 
 
 ## Unreleased
 
-Nothing yet.
+- **Netplay:** losing RomM no longer ends the game, on the Host, in RomP or in the browser; Guests
+  reconnect after a dropout, and a failed first connection is tried again.
+- **Netplay:** controls and voice follow RomM's new numbering when a player leaves, and a slow Guest no
+  longer holds up the Host.
+- **Netplay:** a room that is closing can't end the one opened after it, and leaving waits for RomM to
+  confirm.
+- **Video:** packets are put in order, and after a loss the Guest waits for a complete picture. Joining
+  a paused game shows its last picture. The Guest's decoder no longer keeps a CPU core busy after a
+  new connection.
+- **Encoding:** a GPU encoder that hangs is replaced by OpenH264, and testing the encoders no longer
+  blocks the interface.
+- **Audio:** voices are played together, mixed by the Host for browsers, and late sound is dropped. The
+  microphone shows as on only if it opened.
+- **Connection:** unusable ICE servers are skipped one by one, with a warning for TURN over TCP or TLS;
+  missing system certificates are an error instead of a crash.
+- **Tests:** whole rooms, with real Hosts and Guests over WebRTC and a stand-in for RomM.
 
 ## netplay.25
 

@@ -54,3 +54,5 @@ the container or updating RomP Netplay.
 - RomP reads STUN/TURN servers from `EJS_NETPLAY_ICE_SERVERS` in `GET /api/config`. Without it, RomP
   uses Google's STUN, which isn't enough when both sides are behind symmetric NAT or CGNAT; in that
   case set up a TURN server in RomM.
+- RomP uses TURN over UDP only. `turns:` addresses and `?transport=tcp` work in browsers, but not in
+  RomP: list a UDP address too.
