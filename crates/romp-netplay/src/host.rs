@@ -9,14 +9,15 @@
 //!   incoming JSON inputs are mapped through `RemotePadTracker` to `PadState` updates.
 
 use crate::error::{Error, Result};
+use crate::ice;
 use crate::input::{DataChannelMessage, RemotePadTracker};
 use crate::media::{detect_video_encoder, AudioEncoder, EncoderInfo, StreamQuality, VideoEncoder};
 use crate::new_uuid_v4;
 use crate::protocol::{
-    ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster,
-    RoomExtra, RoomRequest,
+    ChatMessage, IceCandidate, IceServer, IncomingSignal, OutgoingSignal, PlayerRoster, RoomExtra,
+    RoomRequest,
 };
-use crate::rest::{NetplayAuth, RestClient};
+use crate::rest::NetplayAuth;
 use crate::signaling::{SignalingClient, SignalingEvent};
 use romp_proto::audio::AudioReader;
 use romp_proto::msg::PadState;
@@ -51,11 +52,6 @@ use webrtc::rtp_transceiver::{RTCPFeedback, RTCRtpTransceiverInit};
 use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 use webrtc::track::track_local::TrackLocal;
 use webrtc::track::track_remote::TrackRemote;
-
-const DEFAULT_STUN_SERVERS: &[&str] = &[
-    "stun:stun.l.google.com:19302",
-    "stun:stun1.l.google.com:19302",
-];
 
 /// Configuration to open and host a RomM Netplay room.
 #[derive(Debug, Clone)]
@@ -513,7 +509,7 @@ async fn run_host(
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     on_event: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> Result<()> {
-    let ice_servers = resolve_ice_servers(&config).await;
+    let ice_servers = ice::resolve(&config.ice_servers, &config.base_url, &config.auth).await;
     let api = build_webrtc_api()?;
 
     let (signaling, mut events) = SignalingClient::connect(&config.base_url, &config.auth).await?;
@@ -1291,38 +1287,4 @@ fn build_webrtc_api() -> Result<webrtc::api::API> {
         .with_media_engine(media_engine)
         .with_interceptor_registry(registry)
         .build())
-}
-
-async fn resolve_ice_servers(config: &HostConfig) -> Vec<RTCIceServer> {
-    let mut configured = config.ice_servers.clone();
-    if configured.is_empty() {
-        if let Ok(rest) = RestClient::new(config.base_url.clone(), config.auth.clone()) {
-            if let Ok(from_server) = rest.fetch_ice_servers().await {
-                configured = from_server;
-            }
-        }
-    }
-
-    let mut out: Vec<RTCIceServer> = configured
-        .into_iter()
-        .map(|s| RTCIceServer {
-            urls: match s.urls {
-                IceUrls::Single(u) => vec![u],
-                IceUrls::Multiple(v) => v,
-            },
-            username: s.username.unwrap_or_default(),
-            credential: s.credential.unwrap_or_default(),
-        })
-        .collect();
-
-    if out.is_empty() {
-        out.push(RTCIceServer {
-            urls: DEFAULT_STUN_SERVERS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-            ..Default::default()
-        });
-    }
-    out
 }

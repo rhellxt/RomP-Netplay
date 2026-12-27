@@ -6,6 +6,7 @@ pub const NETPLAY_VERSION: &str = "netplay.25";
 pub mod error;
 pub mod guest;
 pub mod host;
+mod ice;
 pub mod input;
 pub mod media;
 pub mod protocol;

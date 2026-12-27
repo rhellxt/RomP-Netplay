@@ -10,14 +10,15 @@
 //!   EmulatorJS's exact JSON format (`{"player": 1, "index": 8, "value": 1}`).
 
 use crate::error::{Error, Result};
+use crate::ice;
 use crate::input::{diff_pad_state, DataChannelMessage, InputEvent};
 use crate::media::{AudioDecoder, DecodedVideoFrame, VideoDecoder};
 use crate::new_uuid_v4;
 use crate::protocol::{
-    ChatMessage, IceCandidate, IceServer, IceUrls, IncomingSignal, OutgoingSignal, PlayerRoster,
-    RoomExtra, RoomRequest,
+    ChatMessage, IceCandidate, IceServer, IncomingSignal, OutgoingSignal, PlayerRoster, RoomExtra,
+    RoomRequest,
 };
-use crate::rest::{NetplayAuth, RestClient};
+use crate::rest::NetplayAuth;
 use crate::signaling::{SignalingClient, SignalingEvent};
 use romp_proto::msg::PadState;
 use std::collections::VecDeque;
@@ -33,7 +34,6 @@ use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_message::DataChannelMessage as WebRtcDcMsg;
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice_transport::ice_candidate::{RTCIceCandidate, RTCIceCandidateInit};
-use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::interceptor::registry::Registry;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
@@ -47,11 +47,6 @@ use webrtc::rtp_transceiver::rtp_codec::{
 };
 use webrtc::rtp_transceiver::RTCPFeedback;
 use webrtc::track::track_remote::TrackRemote;
-
-const DEFAULT_STUN_SERVERS: &[&str] = &[
-    "stun:stun.l.google.com:19302",
-    "stun:stun1.l.google.com:19302",
-];
 
 /// Maximum buffered stereo `i16` samples (~100 ms at 48 kHz stereo = 9600 samples).
 /// Keeping this bounded prevents audio latency drift if playback stalls momentarily.
@@ -258,11 +253,7 @@ async fn run_guest_loop(
     mut shutdown_rx: mpsc::UnboundedReceiver<()>,
     event_tx: mpsc::UnboundedSender<GuestEvent>,
 ) -> Result<()> {
-    let ice_servers = if config.ice_servers.is_empty() {
-        fetch_ice_or_default(&config.base_url, &config.auth).await
-    } else {
-        config.ice_servers.clone()
-    };
+    let ice_servers = ice::resolve(&config.ice_servers, &config.base_url, &config.auth).await;
 
     let (signaling, mut sig_events) =
         SignalingClient::connect(&config.base_url, &config.auth).await?;
@@ -304,7 +295,10 @@ async fn run_guest_loop(
     });
 
     let api = build_guest_webrtc_api()?;
-    let rtc_config = build_rtc_config(&ice_servers);
+    let rtc_config = RTCConfiguration {
+        ice_servers,
+        ..Default::default()
+    };
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel::<InternalMsg>();
 
     let mut pc: Option<Arc<RTCPeerConnection>> = None;
@@ -952,61 +946,6 @@ fn build_guest_webrtc_api() -> Result<webrtc::api::API> {
         .with_media_engine(media_engine)
         .with_interceptor_registry(registry)
         .build())
-}
-
-fn build_rtc_config(ice_servers: &[IceServer]) -> RTCConfiguration {
-    let mut rtc_servers: Vec<RTCIceServer> = ice_servers
-        .iter()
-        .filter_map(|srv| {
-            let urls = match &srv.urls {
-                IceUrls::Single(u) => vec![u.clone()],
-                IceUrls::Multiple(v) => v.clone(),
-            };
-            if urls.is_empty() {
-                return None;
-            }
-            Some(RTCIceServer {
-                urls,
-                username: srv.username.clone().unwrap_or_default(),
-                credential: srv.credential.clone().unwrap_or_default(),
-            })
-        })
-        .collect();
-
-    if rtc_servers.is_empty() {
-        rtc_servers.push(RTCIceServer {
-            urls: DEFAULT_STUN_SERVERS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-            ..Default::default()
-        });
-    }
-
-    RTCConfiguration {
-        ice_servers: rtc_servers,
-        ..Default::default()
-    }
-}
-
-async fn fetch_ice_or_default(base_url: &Url, auth: &NetplayAuth) -> Vec<IceServer> {
-    if let Ok(rest) = RestClient::new(base_url.clone(), auth.clone()) {
-        if let Ok(servers) = rest.fetch_ice_servers().await {
-            if !servers.is_empty() {
-                return servers;
-            }
-        }
-    }
-    vec![IceServer {
-        urls: IceUrls::Multiple(
-            DEFAULT_STUN_SERVERS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-        ),
-        username: None,
-        credential: None,
-    }]
 }
 
 fn host_domain(url: &Url) -> String {
