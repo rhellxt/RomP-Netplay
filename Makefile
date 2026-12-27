@@ -271,6 +271,7 @@ translations-check: translations
 
 docs-check:
 	python3 scripts/check_docs.py
+	python3 .agents/hooks/test_guard.py --buffer
 
 fmt-check:
 	cargo fmt --all --check
