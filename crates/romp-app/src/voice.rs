@@ -9,21 +9,49 @@
 
 use romp_netplay::{VoiceDecoder, VoiceEncoder, OPUS_FRAME_SAMPLES_PER_CHANNEL};
 use sdl3_sys::audio::{
-    SDL_AudioDeviceID, SDL_AudioFormat, SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream,
-    SDL_GetAudioDeviceName, SDL_GetAudioRecordingDevices, SDL_GetAudioStreamAvailable,
-    SDL_GetAudioStreamData, SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData,
-    SDL_ResumeAudioStreamDevice, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-    SDL_AUDIO_DEVICE_DEFAULT_RECORDING,
+    SDL_AudioDeviceID, SDL_AudioFormat, SDL_AudioSpec, SDL_AudioStream, SDL_ClearAudioStream,
+    SDL_DestroyAudioStream, SDL_GetAudioDeviceName, SDL_GetAudioRecordingDevices,
+    SDL_GetAudioStreamAvailable, SDL_GetAudioStreamData, SDL_GetAudioStreamQueued,
+    SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData, SDL_ResumeAudioStreamDevice,
+    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, SDL_AUDIO_DEVICE_DEFAULT_RECORDING,
 };
 use sdl3_sys::init::{SDL_InitSubSystem, SDL_INIT_AUDIO};
 use sdl3_sys::stdinc::SDL_free;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::time::{Duration, Instant};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 const VOICE_HANGOVER: Duration = Duration::from_millis(350);
 const SPEAKING_OVERLAY_TTL: Duration = Duration::from_millis(450);
+/// Speaker numbers come from the network; no room has this many.
+const MAX_SPEAKERS: u8 = 8;
+/// The most a voice may be behind before what is waiting is dropped.
+const MAX_VOICE_DELAY_MS: usize = 200;
+
+/// Adds 48 kHz audio to a playback stream. If more than `max_delay_ms` is waiting, as after a
+/// network hiccup, that is dropped: SDL never catches up by itself, so the delay would stay.
+///
+/// # Safety
+///
+/// `stream` must be a live SDL stream that takes interleaved `i16` samples of `channels` channels.
+pub unsafe fn play_without_delay(
+    stream: *mut SDL_AudioStream,
+    samples: &[i16],
+    channels: usize,
+    max_delay_ms: usize,
+) {
+    let Ok(bytes) = i32::try_from(std::mem::size_of_val(samples)) else {
+        return;
+    };
+    let max_bytes = 48 * max_delay_ms * channels * std::mem::size_of::<i16>();
+    let waiting = unsafe { SDL_GetAudioStreamQueued(stream) };
+    if usize::try_from(waiting).is_ok_and(|waiting| waiting > max_bytes) {
+        debug!(waiting, "Dropping late audio");
+        unsafe { SDL_ClearAudioStream(stream) };
+    }
+    unsafe { SDL_PutAudioStreamData(stream, samples.as_ptr().cast(), bytes) };
+}
 
 #[derive(Debug, Clone)]
 pub struct MicDevice {
@@ -74,7 +102,8 @@ pub struct VoiceEngine {
     gain_pct: u16,
     gate_level: u8,
     capture: Option<*mut SDL_AudioStream>,
-    playback: Option<*mut SDL_AudioStream>,
+    /// One stream per speaker: SDL plays streams together, but one stream's audio in sequence.
+    playback: HashMap<u8, *mut SDL_AudioStream>,
     encoder: Option<VoiceEncoder>,
     decoders: HashMap<u8, VoiceDecoder>,
     pcm_buf: Vec<i16>,
@@ -96,7 +125,7 @@ impl VoiceEngine {
             gain_pct: 100,
             gate_level: 1,
             capture: None,
-            playback: None,
+            playback: HashMap::new(),
             encoder: None,
             decoders: HashMap::new(),
             pcm_buf: vec![0i16; OPUS_FRAME_SAMPLES_PER_CHANNEL],
@@ -109,14 +138,16 @@ impl VoiceEngine {
         self.enabled
     }
 
+    /// Turning it on fails if the microphone can't be opened: check `is_enabled` afterwards.
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled == enabled {
             return;
         }
-        self.enabled = enabled;
         if enabled {
             self.reopen_capture();
+            self.enabled = self.capture.is_some();
         } else {
+            self.enabled = false;
             self.close_capture();
             self.last_voice_above_gate = None;
         }
@@ -127,6 +158,7 @@ impl VoiceEngine {
             self.mic_id = mic_id;
             if self.enabled {
                 self.reopen_capture();
+                self.enabled = self.capture.is_some();
             }
         }
     }
@@ -211,8 +243,8 @@ impl VoiceEngine {
         self.capture = Some(stream);
     }
 
-    fn ensure_playback(&mut self) -> Option<*mut SDL_AudioStream> {
-        if let Some(s) = self.playback {
+    fn ensure_playback(&mut self, slot: u8) -> Option<*mut SDL_AudioStream> {
+        if let Some(&s) = self.playback.get(&slot) {
             return Some(s);
         }
         let spec = SDL_AudioSpec {
@@ -239,7 +271,7 @@ impl VoiceEngine {
             }
             s
         };
-        self.playback = Some(stream);
+        self.playback.insert(slot, stream);
         Some(stream)
     }
 
@@ -304,7 +336,7 @@ impl VoiceEngine {
 
     /// Decodes an incoming remote Opus voice packet, plays it, and updates the speaking overlay.
     pub fn play_remote(&mut self, slot: u8, player_name: &str, opus: &[u8]) {
-        if opus.is_empty() {
+        if opus.is_empty() || slot >= MAX_SPEAKERS {
             return;
         }
         let decoder = match self.decoders.entry(slot) {
@@ -324,12 +356,9 @@ impl VoiceEngine {
             slot,
             (format!("P{} {}", slot + 1, player_name), Instant::now()),
         );
-        if let Some(stream) = self.ensure_playback() {
-            if let Ok(bytes) = i32::try_from(std::mem::size_of_val(pcm.as_slice())) {
-                unsafe {
-                    SDL_PutAudioStreamData(stream, pcm.as_ptr().cast(), bytes);
-                }
-            }
+        if let Some(stream) = self.ensure_playback(slot) {
+            // SAFETY: opened by `ensure_playback` as mono `i16`, and destroyed only in `shutdown`.
+            unsafe { play_without_delay(stream, &pcm, 1, MAX_VOICE_DELAY_MS) };
         }
     }
 
@@ -349,11 +378,12 @@ impl VoiceEngine {
     pub fn shutdown(&mut self) {
         self.enabled = false;
         self.close_capture();
-        if let Some(stream) = self.playback.take() {
+        for (_, stream) in self.playback.drain() {
             unsafe {
                 SDL_DestroyAudioStream(stream);
             }
         }
+        self.decoders.clear();
         self.speaking.clear();
     }
 }
@@ -361,5 +391,32 @@ impl VoiceEngine {
 impl Drop for VoiceEngine {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdl3_sys::audio::SDL_CreateAudioStream;
+
+    #[test]
+    fn audio_nobody_plays_does_not_pile_up() {
+        let spec = SDL_AudioSpec {
+            format: SDL_AudioFormat::S16,
+            channels: 2,
+            freq: 48_000,
+        };
+        // SAFETY: a stream of its own, without a device, destroyed at the end.
+        unsafe {
+            let stream = SDL_CreateAudioStream(&spec, &spec);
+            assert!(!stream.is_null());
+            let chunk = vec![0i16; 48 * 20 * 2];
+            for _ in 0..100 {
+                play_without_delay(stream, &chunk, 2, 160);
+            }
+            let waiting_ms = SDL_GetAudioStreamQueued(stream) / (48 * 2 * 2);
+            SDL_DestroyAudioStream(stream);
+            assert!((20..=180).contains(&waiting_ms), "{waiting_ms}");
+        }
     }
 }
