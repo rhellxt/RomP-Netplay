@@ -53,7 +53,7 @@ fn quiet_limit(open: &Value) -> Duration {
 
 fn tls_config() -> Result<rustls::ClientConfig> {
     use rustls_platform_verifier::ConfigVerifierExt;
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    crate::install_crypto_provider();
     rustls::ClientConfig::with_platform_verifier()
         .map_err(|e| Error::WebSocket(format!("no usable system certificates: {e}")))
 }

@@ -771,7 +771,7 @@ impl VideoEncoder {
     /// How many times a still image has to be encoded for a new Guest to see it: `ffmpeg` can't be
     /// asked for a keyframe, and only delivers a frame once the next one arrives.
     pub fn frames_to_keyframe(&self) -> u32 {
-        if self.hw.is_some() {
+        if !self.hw_failed {
             HW_KEYFRAME_INTERVAL_FRAMES + 2
         } else {
             1

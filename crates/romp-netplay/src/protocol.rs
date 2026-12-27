@@ -128,6 +128,10 @@ pub struct SessionDescription {
     #[serde(rename = "type")]
     pub kind: String,
     pub sdp: String,
+    /// Not part of WebRTC: numbers the offer, and the answer repeats it, so the Host can tell an
+    /// answer to an offer it already replaced. EmulatorJS and browsers ignore and omit it.
+    #[serde(rename = "rompOffer", default, skip_serializing_if = "Option::is_none")]
+    pub offer_id: Option<u32>,
 }
 
 /// ICE candidate (`RTCIceCandidateInit` JSON shape).
@@ -171,6 +175,7 @@ impl OutgoingSignal {
             offer: Some(SessionDescription {
                 kind: "offer".into(),
                 sdp: sdp.into(),
+                offer_id: None,
             }),
             answer: None,
             candidate: None,
@@ -185,10 +190,19 @@ impl OutgoingSignal {
             answer: Some(SessionDescription {
                 kind: "answer".into(),
                 sdp: sdp.into(),
+                offer_id: None,
             }),
             candidate: None,
             request_renegotiate: None,
         }
+    }
+
+    /// Sets the number of the offer this is, or answers.
+    pub fn with_offer_id(mut self, id: Option<u32>) -> Self {
+        for description in [&mut self.offer, &mut self.answer].into_iter().flatten() {
+            description.offer_id = id;
+        }
+        self
     }
 
     pub fn candidate(target: impl Into<String>, candidate: IceCandidate) -> Self {
@@ -351,6 +365,10 @@ mod tests {
                 "offer": { "type": "offer", "sdp": "v=0\r\n" }
             })
         );
+
+        let numbered = OutgoingSignal::answer("sid-1", "v=0").with_offer_id(Some(7));
+        let numbered = serde_json::to_value(numbered).unwrap();
+        assert_eq!(numbered["answer"]["rompOffer"], 7);
 
         let reneg = serde_json::to_value(OutgoingSignal::request_renegotiate("sid-1")).unwrap();
         assert_eq!(

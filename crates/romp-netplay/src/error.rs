@@ -23,6 +23,12 @@ pub enum Error {
     #[error("signaling connection closed")]
     Closed,
 
+    #[error("the connection to RomM was lost")]
+    RommLost,
+
+    #[error("could not connect to the Host; this network may need a TURN server in RomM")]
+    HostUnreachable,
+
     #[error("operation timed out")]
     Timeout,
 

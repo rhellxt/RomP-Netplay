@@ -145,6 +145,36 @@ impl RemotePadTracker {
         Some((port, PadState::default()))
     }
 
+    /// Moves players between ports without releasing what they hold. Each entry is where a player was
+    /// and where they go; two may swap. Returns the new state of every port involved.
+    pub fn move_ports(&mut self, moves: &[(Option<u8>, Option<u8>)]) -> Vec<(u8, PadState)> {
+        let valid = |port: Option<u8>| port.filter(|p| usize::from(*p) < MAX_PORTS);
+        let mut touched = Vec::new();
+        let mut held = Vec::new();
+        for &(from, to) in moves {
+            let state =
+                valid(from).map(|p| (self.pads[usize::from(p)], self.sticks[usize::from(p)]));
+            held.push((valid(to), state.unwrap_or_default()));
+            touched.extend(valid(from));
+            touched.extend(valid(to));
+        }
+        for &port in &touched {
+            self.clear_port(port);
+        }
+        for (to, (pad, sticks)) in held {
+            if let Some(port) = to {
+                self.pads[usize::from(port)] = pad;
+                self.sticks[usize::from(port)] = sticks;
+            }
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        touched
+            .into_iter()
+            .filter_map(|port| Some((port, self.state(port)?)))
+            .collect()
+    }
+
     pub fn state(&self, port: u8) -> Option<PadState> {
         self.pads.get(usize::from(port)).copied()
     }
@@ -191,6 +221,30 @@ pub fn diff_pad_state(player: u8, previous: PadState, current: PadState) -> Vec<
         }
     }
 
+    events
+}
+
+/// Every button and stick direction of `state`, released ones included, for when the other side may
+/// have missed changes.
+pub fn full_pad_state(player: u8, state: PadState) -> Vec<InputEvent> {
+    let button = |index: u8| f64::from(u8::from(state.buttons & (1 << index) != 0));
+    let mut events: Vec<InputEvent> = (0..16u8)
+        .map(|index| InputEvent {
+            player,
+            index,
+            value: button(index),
+        })
+        .collect();
+    for (axis, index) in (0..4usize).zip((16u8..).step_by(2)) {
+        let (positive, negative) = split_axis(state.axes[axis]);
+        for (index, value) in [(index, positive), (index + 1, negative)] {
+            events.push(InputEvent {
+                player,
+                index,
+                value: f64::from(value),
+            });
+        }
+    }
     events
 }
 
@@ -307,6 +361,46 @@ mod tests {
                 value: 1.0,
             })
             .is_none());
+    }
+
+    fn press(tracker: &mut RemotePadTracker, player: u8, index: u8) {
+        tracker.apply(InputEvent {
+            player,
+            index,
+            value: 1.0,
+        });
+    }
+
+    #[test]
+    fn players_change_ports_without_releasing_buttons() {
+        let mut tracker = RemotePadTracker::new();
+        press(&mut tracker, 1, 0);
+        press(&mut tracker, 2, 3);
+        // P2 left and P3 took its place.
+        let changed = tracker.move_ports(&[(Some(1), None), (Some(2), Some(1))]);
+        assert_eq!(changed.len(), 2);
+        assert_eq!(tracker.state(1).unwrap().buttons, 1 << 3);
+        assert_eq!(tracker.state(2).unwrap().buttons, 0);
+        // A swap.
+        press(&mut tracker, 2, 5);
+        tracker.move_ports(&[(Some(1), Some(2)), (Some(2), Some(1))]);
+        assert_eq!(tracker.state(1).unwrap().buttons, 1 << 5);
+        assert_eq!(tracker.state(2).unwrap().buttons, 1 << 3);
+    }
+
+    #[test]
+    fn full_state_overrides_whatever_the_other_side_had() {
+        let mut tracker = RemotePadTracker::new();
+        press(&mut tracker, 1, 9);
+        let mut held = PadState {
+            buttons: 1 << 4,
+            ..Default::default()
+        };
+        held.axes[1] = -1200;
+        for event in full_pad_state(1, held) {
+            tracker.apply(event);
+        }
+        assert_eq!(tracker.state(1), Some(held));
     }
 
     #[test]

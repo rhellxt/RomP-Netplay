@@ -13,6 +13,7 @@ pub mod protocol;
 pub mod rest;
 pub mod signaling;
 pub mod socketio;
+mod voice_mix;
 
 pub use error::{Error, Result};
 pub use guest::{GuestAudioQueue, GuestConfig, GuestEvent, NetplayGuest};
@@ -29,6 +30,12 @@ pub use protocol::{
 };
 pub use rest::{NetplayAuth, RestClient};
 pub use signaling::{SignalingClient, SignalingEvent};
+
+/// Chooses the process's cryptography. WebRTC needs it as well as `wss`, and panics without it.
+pub(crate) fn install_crypto_provider() {
+    // An error only means that it was already chosen.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
 
 /// Generates a random RFC 4122 version-4 UUID string (`sessionid` / `userid`).
 pub fn new_uuid_v4() -> String {
