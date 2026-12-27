@@ -106,7 +106,7 @@ def main() -> int:
         if not texts[rule].startswith("---\ntrigger: "):
             problems.append(f"{rule}: has to start with its trigger (docs/documentation.md)")
         if f"]({rule})" not in texts[GUIDE]:
-            problems.append(f"{GUIDE}: doesn't link to {rule}, which only Antigravity loads by itself")
+            problems.append(f"{GUIDE}: doesn't link to {rule}, which isn't loaded by itself")
     for target in re.findall(r"(?:^|\s)@(\S+\.md)", without_code(texts[GUIDE])):
         problems.append(f"{GUIDE}: importing {target} loads it on every turn; link to it instead")
     check_code_map(texts.get(CODE_MAP, ""))
