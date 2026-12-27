@@ -23,6 +23,7 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 - One invalid STUN or TURN server in RomM no longer prevents every connection.
 - The microphone no longer shows as on when it could not be opened.
 - A button already held when a Guest connects counts.
+- Missing system certificates no longer stop RomP from hearing about games sent to it until it restarts.
 
 ## [0.25.0-netplay.25] - 2026-12-22
 

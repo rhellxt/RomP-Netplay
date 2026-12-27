@@ -95,11 +95,18 @@ async fn run(
     events: &impl Fn(DeviceEvent),
     attempt: &mut u32,
 ) -> Ended {
-    let connector = tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(tls_config()));
+    let url = socket_url(base);
+    let connector = match connector(&url) {
+        Ok(connector) => connector,
+        Err(err) => {
+            tracing::warn!(error = %err, "no usable system certificates; can't hear about games sent here");
+            return Ended::Dropped;
+        }
+    };
     let connected = tokio::time::timeout(
         CONNECT_TIMEOUT,
         tokio_tungstenite::connect_async_tls_with_config(
-            socket_url(base).as_str(),
+            url.as_str(),
             None,
             false,
             Some(connector),
@@ -162,11 +169,22 @@ async fn run(
     Ended::Dropped
 }
 
+/// Only `wss` needs the system's certificates: a plain `ws` server works without any installed.
+fn connector(url: &url::Url) -> Result<tokio_tungstenite::Connector, rustls::Error> {
+    if url.scheme() == "wss" {
+        Ok(tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(
+            tls_config()?,
+        )))
+    } else {
+        Ok(tokio_tungstenite::Connector::Plain)
+    }
+}
+
 /// Checks certificates the way reqwest does for RomP's other requests.
-fn tls_config() -> rustls::ClientConfig {
+fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
     use rustls_platform_verifier::ConfigVerifierExt;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    rustls::ClientConfig::with_platform_verifier().expect("platform certificate verifier")
+    rustls::ClientConfig::with_platform_verifier()
 }
 
 #[cfg(test)]
@@ -189,6 +207,21 @@ mod tests {
             url("https://h/romm/"),
             "wss://h/romm/ws/socket.io/?EIO=4&transport=websocket"
         );
+    }
+
+    #[test]
+    fn only_a_secure_address_needs_certificates() {
+        let plain = url::Url::parse("ws://romm.home/").unwrap();
+        assert!(matches!(
+            connector(&plain),
+            Ok(tokio_tungstenite::Connector::Plain)
+        ));
+        // Either answer is fine, as the system may have no certificates; a panic isn't.
+        let secure = url::Url::parse("wss://romm.home/").unwrap();
+        assert!(!matches!(
+            connector(&secure),
+            Ok(tokio_tungstenite::Connector::Plain)
+        ));
     }
 
     #[test]
