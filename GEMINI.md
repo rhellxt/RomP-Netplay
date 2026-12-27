@@ -17,6 +17,7 @@ lockstep or rollback.
 ## Spending few tokens
 
 Source files here reach 220 KB (about 55,000 tokens): opening one whole costs more than all of `docs/`.
+In Antigravity, a hook refuses the worst cases (`docs/documentation.md`).
 
 1. **Search, then read a range.** Get the file and symbol from [docs/code-map.md](docs/code-map.md),
    `grep -n` it and read about 150 lines around it. Read whole files only below 500 lines.
@@ -103,8 +104,8 @@ don't need their own. Raising the version: [Version](docs/build-and-release.md#v
 
 ### Code (Rust and scripts)
 
-Follow [.agents/rules/rust.md](.agents/rules/rust.md). Antigravity loads it when you work on those
-files; in any other tool, read it before writing code. In short: the process must not abort, every
+**Read [.agents/rules/rust.md](.agents/rules/rust.md) before writing code**; it isn't loaded by
+itself. In short: the process must not abort, every
 failure has a fallback, every network wait has a timeout, and logs go through `tracing`.
 
 ### Branches
