@@ -1149,6 +1149,10 @@ impl Room {
         }
 
         if let Some(cand) = signal.candidate {
+            if cand.is_stale(Some(entry.offer_id)) {
+                debug!(peer_sid = %sender, "Ignoring a candidate of a replaced connection");
+                return;
+            }
             let init = RTCIceCandidateInit {
                 candidate: cand.candidate,
                 sdp_mid: cand.sdp_mid,
@@ -1479,6 +1483,7 @@ impl Room {
         {
             let signaling = Arc::clone(&self.signaling);
             let target = sid.to_owned();
+            let offer_id = Some(self.next_offer_id);
             pc.on_ice_candidate(Box::new(move |cand: Option<RTCIceCandidate>| {
                 if let Some(Ok(json)) = cand.map(|c| c.to_json()) {
                     let wire = IceCandidate {
@@ -1486,6 +1491,7 @@ impl Room {
                         sdp_mid: json.sdp_mid,
                         sdp_mline_index: json.sdp_mline_index,
                         username_fragment: json.username_fragment,
+                        offer_id,
                     };
                     let signal = OutgoingSignal::candidate(target.clone(), wire);
                     if let Err(err) = signaling.send_signal(&signal) {

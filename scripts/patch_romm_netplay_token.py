@@ -177,7 +177,7 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
 DEFAULT_NETPLAY_API = Path("/backend/endpoints/netplay.py")
 DEFAULT_WEB_ROOT = Path("/var/www/html")
 ROOMS_API_MARKER = "async def get_all_open_rooms("
-INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=6" defer></script>'
+INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=7" defer></script>'
 
 ROOMS_ENDPOINT_SNIPPET = """
 
@@ -934,6 +934,12 @@ NETPLAY_LOBBY_JS = r"""(() => {
     let hostEncoder = '';
     let remoteDescSet = false;
     const pendingCands = [];
+    // RomP numbers its offers and their candidates. Those of a connection already replaced can
+    // break the new one.
+    let offerId;
+    function isStale(candidate) {
+      return offerId !== undefined && candidate.rompOffer !== undefined && candidate.rompOffer !== offerId;
+    }
     let closed = false;
 
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1573,12 +1579,15 @@ NETPLAY_LOBBY_JS = r"""(() => {
       remoteDescSet = false;
       voiceTransceiver = null;
       inputDc = null;
+      offerId = offer.rompOffer;
       const conn = new RTCPeerConnection({ iceServers });
       pc = conn;
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
-          emitEvent('webrtc-signal', { target: sender, candidate: ev.candidate.toJSON() });
+          const candidate = ev.candidate.toJSON();
+          if (offer.rompOffer !== undefined) candidate.rompOffer = offer.rompOffer;
+          emitEvent('webrtc-signal', { target: sender, candidate });
         }
       };
       pc.onconnectionstatechange = () => {
@@ -1654,6 +1663,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
       }
       while (pendingCands.length) {
         const c = pendingCands.shift();
+        if (isStale(c)) continue;
         try { await conn.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
       }
       const answer = await conn.createAnswer();
@@ -1744,6 +1754,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
               if (!closed && !hostEnded) linkFailed();
             });
           } else if (data.candidate) {
+            if (isStale(data.candidate)) return;
             if (remoteDescSet && pc) {
               pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
             } else {

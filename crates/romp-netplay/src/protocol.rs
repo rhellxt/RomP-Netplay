@@ -152,6 +152,17 @@ pub struct IceCandidate {
         skip_serializing_if = "Option::is_none"
     )]
     pub username_fragment: Option<String>,
+    /// RomP's number for the offer this candidate belongs to, as in [`SessionDescription`].
+    #[serde(rename = "rompOffer", default, skip_serializing_if = "Option::is_none")]
+    pub offer_id: Option<u32>,
+}
+
+impl IceCandidate {
+    /// Whether it belongs to a connection already replaced. Adding it to the new one is harmful: on
+    /// Windows, probing the closed port makes the next read fail, and WebRTC drops the socket.
+    pub(crate) fn is_stale(&self, current: Option<u32>) -> bool {
+        matches!((self.offer_id, current), (Some(own), Some(current)) if own != current)
+    }
 }
 
 /// Outgoing `webrtc-signal` payload sent to RomM (server validates peer membership and rewrites `target` -> `sender`).
@@ -353,6 +364,17 @@ mod tests {
         assert_eq!(roster.index_of_user("a-guest"), Some(1));
         assert_eq!(roster.index_of_socket("s1"), Some(0));
         assert_eq!(roster.index_of_socket("s2"), Some(1));
+    }
+
+    #[test]
+    fn only_candidates_of_another_numbered_offer_are_stale() {
+        let candidate = |json: &str| serde_json::from_str::<IceCandidate>(json).unwrap();
+        let numbered = candidate(r#"{"candidate":"candidate:1","rompOffer":3}"#);
+        assert!(numbered.is_stale(Some(4)));
+        assert!(!numbered.is_stale(Some(3)));
+        assert!(!numbered.is_stale(None));
+        // EmulatorJS doesn't number its own.
+        assert!(!candidate(r#"{"candidate":"candidate:1"}"#).is_stale(Some(4)));
     }
 
     #[test]

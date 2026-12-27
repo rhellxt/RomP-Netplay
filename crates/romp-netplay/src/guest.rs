@@ -295,6 +295,8 @@ struct Session {
     connection: u32,
     pc: Option<Arc<RTCPeerConnection>>,
     link: LinkWatch,
+    /// The Host's number for the current connection, if it numbers them.
+    offer_id: Option<u32>,
     remote_desc_set: bool,
     pending_candidates: Vec<IceCandidate>,
     inputs: Option<Arc<RTCDataChannel>>,
@@ -390,6 +392,7 @@ async fn run_guest_loop(
         connection: 0,
         pc: None,
         link: LinkWatch::new(Instant::now()),
+        offer_id: None,
         remote_desc_set: false,
         pending_candidates: Vec::new(),
         inputs: None,
@@ -705,6 +708,10 @@ impl Session {
                 self.link.failed(Instant::now());
             }
         } else if let Some(candidate) = signal.candidate {
+            if candidate.is_stale(self.offer_id) {
+                debug!("Ignoring a candidate of a replaced connection");
+                return;
+            }
             match &self.pc {
                 Some(pc) if self.remote_desc_set => add_remote_ice_candidate(pc, candidate).await,
                 _ => self.pending_candidates.push(candidate),
@@ -715,6 +722,7 @@ impl Session {
     /// Replaces the WebRTC connection with one for this offer.
     async fn answer(&mut self, host: String, offer: SessionDescription) -> Result<()> {
         self.connection = self.connection.wrapping_add(1);
+        self.offer_id = offer.offer_id;
         self.remote_desc_set = false;
         self.inputs = None;
         self.voice = None;
@@ -733,7 +741,13 @@ impl Session {
             connection: self.connection,
             tx: self.internal_tx.clone(),
         };
-        attach_guest_callbacks(&pc, host.clone(), self.media.clone(), internal);
+        attach_guest_callbacks(
+            &pc,
+            host.clone(),
+            offer.offer_id,
+            self.media.clone(),
+            internal,
+        );
 
         let sdp = RTCSessionDescription::offer(offer.sdp)
             .map_err(|e| Error::Protocol(format!("parse remote offer SDP: {e}")))?;
@@ -743,6 +757,9 @@ impl Session {
         self.remote_desc_set = true;
         // Those that arrived before the offer was applied.
         for candidate in self.pending_candidates.drain(..) {
+            if candidate.is_stale(offer.offer_id) {
+                continue;
+            }
             add_remote_ice_candidate(&pc, candidate).await;
         }
         let answer = pc
@@ -788,6 +805,7 @@ async fn close_connection(pc: Arc<RTCPeerConnection>) {
 fn attach_guest_callbacks(
     pc: &Arc<RTCPeerConnection>,
     host_sid: String,
+    offer_id: Option<u32>,
     media: MediaOut,
     internal: Internal,
 ) {
@@ -803,6 +821,7 @@ fn attach_guest_callbacks(
                         sdp_mid: json.sdp_mid,
                         sdp_mline_index: json.sdp_mline_index,
                         username_fragment: json.username_fragment,
+                        offer_id,
                     },
                 )));
             }

@@ -29,7 +29,8 @@ sequenceDiagram
   that token, hence the patch ([romm-server.md](romm-server.md)).
 - The Host always makes the offer. The Guest asks to renegotiate if none arrives within 2.5 s.
 - RomP numbers its offers (`rompOffer`, inside `offer`), and RomP's Guest and web player repeat the
-  number in the answer. The Host ignores an answer to an offer it has already replaced. EmulatorJS
+  number in the answer. Candidates carry it too, and both sides drop those of a replaced connection:
+  on Windows, a candidate whose port is closed can break the new one. The Host ignores an answer to an offer it has already replaced. EmulatorJS
   sends no number, and its answers are always accepted.
 - RomP's global lobby finds rooms through the games listed in `GET /api/activity`; a game's page
   asks only for that game's rooms.
