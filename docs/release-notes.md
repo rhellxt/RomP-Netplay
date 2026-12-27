@@ -39,8 +39,6 @@ All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no 
 - **Connection:** unusable ICE servers are skipped one by one, with a warning for TURN over TCP or TLS;
   missing system certificates are an error instead of a crash.
 - **Tests:** whole rooms, with real Hosts and Guests over WebRTC and a stand-in for RomM.
-- **Docs:** instructions for AI models take fewer tokens: a shorter `GEMINI.md`, a code map, rules
-  Antigravity loads only for matching files, and a guide that has every session improve the documentation.
 - **Docs:** instructions for AI models take fewer tokens: a shorter `GEMINI.md`, a code map, code
   rules in a file of their own, and a guide that has every session improve the documentation.
 - **CI:** `make docs-check` checks the documentation's size, links and index, and the code map.
