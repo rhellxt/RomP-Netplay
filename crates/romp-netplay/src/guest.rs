@@ -537,7 +537,7 @@ async fn run_guest_loop(
     if let Some(active_pc) = pc.take() {
         let _ = active_pc.close().await;
     }
-    let _ = signaling.leave_room();
+    let _ = signaling.leave_room().await;
     Ok(())
 }
 

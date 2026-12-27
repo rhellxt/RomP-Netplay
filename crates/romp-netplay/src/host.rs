@@ -744,7 +744,7 @@ async fn run_host(
         }
         let _ = entry.pc.close().await;
     }
-    let _ = signaling.leave_room();
+    let _ = signaling.leave_room().await;
     Ok(())
 }
 

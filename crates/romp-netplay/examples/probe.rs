@@ -83,7 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
-                        let _ = client.leave_room();
+                        let _ = client.leave_room().await;
                         println!("Left room.");
                         break;
                     }
@@ -155,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
-                        let _ = client.leave_room();
+                        let _ = client.leave_room().await;
                         println!("Left room.");
                         break;
                     }
