@@ -66,6 +66,7 @@ To rule out the GPU: `ROMP_NETPLAY_DISABLE_HW=1`. To test the server alone: the 
 | `encodes_snes_rgba_frame...` or `roundtrips_h264...` fail with `None` | A computer with a GPU: run with `ROMP_NETPLAY_DISABLE_HW=1` |
 | `translations-check` shows many differences | Run it with `LC_ALL=C` |
 | `create-release.sh` lists problems | Each line says what to fix; nothing was published |
+| `gh` says the token is invalid right after a successful login | Two `gh` are installed, and the older one (Ubuntu's 2.45) can't read the newer one's token. See `type -a gh`; run the newer one by its full path or put it first on `PATH` |
 | The Release workflow failed | [When a release fails](build-and-release.md#when-a-release-fails) |
 
 ## Known problems
