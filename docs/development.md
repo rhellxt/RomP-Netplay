@@ -11,7 +11,7 @@ ROMP_NETPLAY_DISABLE_HW=1 cargo test -p romp-netplay --locked
 LC_ALL=C ROMP_NETPLAY_DISABLE_HW=1 make check           # the same as CI
 ```
 
-`make check` covers `file-sizes` (5 MiB per file at most), `fmt-check`, `clippy`, `test`, `deny`,
+`make check` covers `file-sizes` (5 MiB per file at most), `docs-check`, `fmt-check`, `clippy`, `test`, `deny`,
 `typos`, `workflows` and `translations-check`. Run single parts while working and all of it before
 pushing a large change.
 
@@ -51,8 +51,18 @@ from the upstream Crowdin project; don't edit them here.
 
 ## Error handling and logs
 
-The rules are in [GEMINI.md](../GEMINI.md#robustness-the-process-must-not-abort). Inherited code
-still has `expect()` on locks (`Mutex::lock`); don't copy that into new code.
+The rules are in [.agents/rules/rust.md](../.agents/rules/rust.md). Inherited code still has
+`expect()` on locks (`Mutex::lock`); don't copy that into new code.
+
+## Pull requests
+
+- The model opens the PR, reviews its own diff, follows CI, fixes failures and merges with
+  `gh pr merge --squash --delete-branch` once CI is green, without consulting the developer. In this
+  fork that replaces the rule about agents opening PRs in `CONTRIBUTING.md`, which still applies to
+  PRs to `RompEmu/RomP`.
+- If branch protection requires someone else's approval, say so; don't work around it.
+- Resolve conflicts yourself, keeping the intent of both sides, and run the tests afterwards. For
+  `Cargo.lock` and `.pot` files, generate the file again instead of editing the conflict markers.
 
 ## Bringing in upstream changes
 

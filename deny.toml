@@ -5,6 +5,9 @@ unmaintained = "workspace"
 ignore = [
     # Transitive dependency of `webrtc` (`curve25519-dalek` AVX-512 backend); no patched semver release yet.
     "RUSTSEC-2026-0620",
+    # `zbus` 5 on Linux: another local program can cut RomP off from D-Bus. Fixed only in 6.9.0, and
+    # Slint and its accessibility libraries still require 5.x. Remove once they move to 6.
+    "RUSTSEC-2026-0724",
 ]
 
 [licenses]

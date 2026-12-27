@@ -1,0 +1,9 @@
+# Kept out of the AI tools' searches: vendored, generated, or too large to be worth reading.
+# .antigravityignore is a link to this file.
+/Cargo.lock
+/crates/romp-cheevos/rcheevos/
+/crates/romp-cheevos/libretro/
+/crates/romp-app/shaders/
+/crates/romp-app/translations/
+/crates/romp-app/ui/fonts/
+/crates/romp-app/ui/controllers/

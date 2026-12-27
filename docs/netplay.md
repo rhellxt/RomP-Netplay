@@ -2,23 +2,7 @@
 
 Implemented in `crates/romp-netplay`, compatible with RomM 5.5.x and EmulatorJS's `netplay.js`.
 
-## Modules
-
-| File | Role |
-|---|---|
-| `rest.rs` | REST API and authentication (`NetplayAuth`) |
-| `socketio.rs`, `signaling.rs` | Socket.IO 5 over WebSocket; rooms and signal exchange |
-| `protocol.rs` | Types exactly as they travel on the network |
-| `host.rs`, `guest.rs` | Each side's engine |
-| `media.rs` | H.264 (GPU through `ffmpeg`, or OpenH264) and Opus |
-| `input.rs` | Translation of controls |
-| `ice.rs` | STUN and TURN servers: the configured ones, RomM's or the public STUN |
-| `link.rs` | When the Guest asks for a new connection and when it gives up |
-| `video_rx.rs` | Puts the received packets in order and hands over only complete pictures |
-| `voice_mix.rs` | Mixes the voices sent to browsers, which get a single audio track |
-
-In the app: `play.rs` (Host), `netplay_guest.rs` (Guest), `app/game.rs` (lobby), `voice.rs`
-(microphone and voice), `ffmpeg_install.rs` (FFmpeg on Windows).
+The files and their roles are in the [code map](code-map.md#netplay).
 
 ## Connecting
 
