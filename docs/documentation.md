@@ -13,8 +13,8 @@ How to record what a session learned without making every later session more exp
 | `CLAUDE.md` | every turn, in Claude Code | 600 bytes | only the import of `GEMINI.md` |
 
 `make docs-check` (`scripts/check_docs.py`) enforces the limits, and also that links and anchors work,
-every page is in the index, `GEMINI.md` imports nothing and links to every rule file, and every file and symbol in the
-[code map](code-map.md) exists. CI runs it. Antigravity cuts a rule file at 24,000 bytes without
+every page is in the index, `GEMINI.md` imports nothing and links to every rule file, and every file
+and symbol in the [code map](code-map.md) exists. CI runs it. Antigravity cuts a rule file at 24,000 bytes without
 warning, so the end of a longer `GEMINI.md` would be lost.
 
 ## Where a new fact goes

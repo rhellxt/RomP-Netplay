@@ -82,6 +82,10 @@ Checked on 2026-12-22:
   build for macOS.
 - **CI can fail for lack of a macOS machine** ("The job was not acquired by Runner"). It says nothing
   about the code: check the other jobs, and run the failed one again later.
+- **CI fails in `cargo deny` with RUSTSEC-2026-0724** (found on 2026-12-27): a malformed D-Bus message
+  can disconnect `zbus` 5.x from the bus on Linux. The libraries that bring it in (Slint, the system
+  keychain, the tray icon) don't accept the fixed 6.0 yet. Until they do, check the other steps with
+  `make docs-check fmt-check typos workflows translations-check`.
 - **Two H.264 tests fail on computers with a GPU encoder** (see the table above).
 - **The emulator's network isn't blocked on Linux or Windows**, only on macOS
   ([details](architecture.md#emulator-sandbox)).
