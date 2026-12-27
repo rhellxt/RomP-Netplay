@@ -37,7 +37,8 @@ code moves, and add one when finding something took several searches.
 | Task | File | Search for |
 |---|---|---|
 | Startup, shared state, pairing | `crates/romp-app/src/app.rs` | `struct Controller`, `begin_pairing` |
-| Game window: menu, look, save slots, Host | `crates/romp-app/src/play.rs` | `GameOptions`, `NetplayLaunch`, `impl Game {`, `set_menu` |
+| Game window: menu, look, save slots, Host | `crates/romp-app/src/play.rs` | `GameOptions`, `NetplayLaunch`, `impl Game {`, `fn toggle_menu`, `fn set_menu` |
+| Settings: values, loading, saving | `crates/romp-app/src/prefs.rs`, `crates/romp-app/src/app/settings.rs` | `struct Preferences`, `from_json`, `fn open_settings`, `fn prefs_changed` |
 | Starting the runner | `crates/romp-app/src/session.rs` | `runner_args`, `SessionEvent` |
 | Library database and preferences | `crates/romp-app/src/store.rs` | `pub struct Store`, `GameFilter` |
 | Library sync with RomM | `crates/romp-app/src/sync.rs` | `sync_library` |
@@ -58,7 +59,7 @@ code moves, and add one when finding something took several searches.
 |---|---|---|
 | Library | `crates/romp-app/ui/app.slint` | `component Library`, `component Card`, `component SidebarItem` |
 | Game page | `crates/romp-app/ui/app.slint` | `component GamePage`, `component PlayChoices` |
-| Settings | `crates/romp-app/ui/app.slint` | `component SettingsPage`, `component RemapDialog` |
+| Settings; a row with a switch | `crates/romp-app/ui/app.slint` | `component SettingsPage`, `component SettingRow`, `component RemapDialog` |
 | Setup, dialogs, main window | `crates/romp-app/ui/app.slint` | `component Welcome`, `component Dialog`, `component AppWindow` |
 | Game window and its menu | `crates/romp-app/ui/game.slint` | `component GameMenu`, `component GameWindow` |
 | Guest window | `crates/romp-app/ui/netplay_guest.slint` | |
