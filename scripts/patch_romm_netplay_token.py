@@ -177,7 +177,7 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
 DEFAULT_NETPLAY_API = Path("/backend/endpoints/netplay.py")
 DEFAULT_WEB_ROOT = Path("/var/www/html")
 ROOMS_API_MARKER = "async def get_all_open_rooms("
-INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=5" defer></script>'
+INDEX_SCRIPT_TAG = '<script src="/assets/romp-netplay-lobby.js?v=6" defer></script>'
 
 ROOMS_ENDPOINT_SNIPPET = """
 
@@ -978,7 +978,14 @@ NETPLAY_LOBBY_JS = r"""(() => {
       showFloatingToast(who, msg);
     }
 
+    // What is held now, to send again when the connection is back: the Host releases everything.
+    const heldInputs = {};
+    function sendWholePad() {
+      for (let i = 0; i < 24; i++) sendInput(i, heldInputs[i] || 0);
+    }
+
     function sendInput(index, value) {
+      heldInputs[index] = value;
       if (inputDc && inputDc.readyState === 'open') {
         try {
           inputDc.send(JSON.stringify({ player: playerIndex, index, value }));
@@ -1313,8 +1320,54 @@ NETPLAY_LOBBY_JS = r"""(() => {
     };
 
     let currentRoster = {};
-    let everConnected = false;
     let hostEnded = false;
+
+    // When to ask the Host for a new WebRTC connection, and when to give up. These are the rules
+    // of RomP's own Guest, in crates/romp-netplay/src/link.rs.
+    const FIRST_OFFER_MS = 2500;
+    const ATTEMPT_MS = 12000;
+    const MAX_ATTEMPTS = 4;
+    const RECOVERY_MS = 6000;
+    const LAST_CHANCE_MS = 10000;
+    let hostListed = true; // Whether RomM still lists the Host.
+    let linkState = 'down'; // 'down', 'up', or 'shaky': lost, but it may recover by itself.
+    let linkAttempts = 0;
+    let linkWaitedMore = false;
+    let linkTimer = null;
+    let offerCount = 0;
+
+    function canReachHost() {
+      return ws.readyState === WebSocket.OPEN && hostListed && !!hostSid;
+    }
+
+    function setLinkTimer(ms) {
+      clearTimeout(linkTimer);
+      linkTimer = ms === null || closed || hostEnded ? null : setTimeout(linkExpired, ms);
+    }
+
+    function linkExpired() {
+      if (closed || hostEnded) return;
+      if (canReachHost() && linkAttempts < MAX_ATTEMPTS) {
+        linkAttempts++;
+        setLinkTimer(ATTEMPT_MS);
+        if (pc) showFloatingToast('RomP', 'Connection to the Host lost. Reconnecting…');
+        emitEvent('webrtc-signal', { target: hostSid, requestRenegotiate: true });
+      } else if (!canReachHost() && linkState === 'shaky' && !linkWaitedMore) {
+        linkWaitedMore = true;
+        setLinkTimer(LAST_CHANCE_MS);
+      } else {
+        markHostEnded(hostListed ? 'Could not connect to the Host.' : 'The Host ended the stream.');
+      }
+    }
+
+    function linkFailed() {
+      linkState = 'down';
+      setLinkTimer(0);
+    }
+
+    function goOnWithoutRomm() {
+      showFloatingToast('RomP', 'Connection to RomM lost. The game goes on, without chat or new players.');
+    }
 
     function resolveSlotPrefix(fromUid, fromName) {
       const keys = Object.keys(currentRoster || {});
@@ -1334,6 +1387,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
     function markHostEnded(message) {
       if (hostEnded || closed) return;
       hostEnded = true;
+      setLinkTimer(null);
       try {
         videoEl.pause();
         videoEl.srcObject = null;
@@ -1505,11 +1559,22 @@ NETPLAY_LOBBY_JS = r"""(() => {
     };
 
     async function handleOffer(sender, offer) {
+      if (closed || hostEnded) return;
       hostSid = sender;
-      if (pc) { try { pc.close(); } catch (e) {} }
+      linkState = 'down';
+      setLinkTimer(ATTEMPT_MS);
+      const old = pc;
+      pc = null;
+      if (old) { try { old.close(); } catch (e) {} }
+      // The previous connection's tracks would hide the new ones.
+      for (const stream of [mediaStream, voiceStream]) {
+        stream.getTracks().forEach((t) => stream.removeTrack(t));
+      }
       remoteDescSet = false;
       voiceTransceiver = null;
-      pc = new RTCPeerConnection({ iceServers });
+      inputDc = null;
+      const conn = new RTCPeerConnection({ iceServers });
+      pc = conn;
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
@@ -1517,16 +1582,24 @@ NETPLAY_LOBBY_JS = r"""(() => {
         }
       };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') everConnected = true;
-        if (!hostEnded) {
-          statusEl.textContent = `P${playerIndex + 1} · WebRTC: ${pc.connectionState}`;
-        }
-        if (everConnected && !closed && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
-          markHostEnded('The Host ended the stream.');
+        if (conn !== pc || closed || hostEnded) return;
+        const state = conn.connectionState;
+        statusEl.textContent = `P${playerIndex + 1} · WebRTC: ${state}`;
+        if (state === 'connected') {
+          linkState = 'up';
+          linkAttempts = 0;
+          linkWaitedMore = false;
+          setLinkTimer(null);
+          sendWholePad();
+        } else if (state === 'disconnected' && linkState === 'up') {
+          linkState = 'shaky';
+          setLinkTimer(RECOVERY_MS);
+        } else if (state === 'failed' || state === 'closed') {
+          linkFailed();
         }
       };
       pc.ontrack = (ev) => {
-        if (hostEnded) return;
+        if (conn !== pc || hostEnded) return;
         const streamId = (ev.streams && ev.streams[0] && ev.streams[0].id) || '';
         const isVoice = ev.track.kind === 'audio' && (streamId === 'romp-voice' || ev.track.id === 'voice' || mediaStream.getAudioTracks().length > 0);
         if (isVoice) {
@@ -1541,15 +1614,25 @@ NETPLAY_LOBBY_JS = r"""(() => {
         waitEl.style.display = 'none';
       };
       pc.ondatachannel = (ev) => {
-        if (ev.channel.label !== 'inputs') return;
+        if (conn !== pc || ev.channel.label !== 'inputs') return;
         inputDc = ev.channel;
+        inputDc.onopen = () => { if (conn === pc) sendWholePad(); };
+        inputDc.onclose = () => {
+          if (conn !== pc || closed || hostEnded) return;
+          if (canReachHost()) linkFailed();
+          else markHostEnded('The Host ended the stream.');
+        };
         inputDc.onmessage = (m) => {
+          if (conn !== pc) return;
           try {
             const parsed = JSON.parse(m.data);
             if (parsed && parsed.type === 'host-left') {
               markHostEnded('The Host ended the stream.');
             } else if (parsed && parsed.type === 'host-info' && parsed.encoder) {
               hostEncoder = String(parsed.encoder);
+            } else if (parsed && parsed.type === 'player-slot' && Number.isInteger(parsed.slot)) {
+              playerIndex = parsed.slot;
+              statusEl.textContent = `P${playerIndex + 1}`;
             } else if (parsed && parsed.type === 'voice-speaking') {
               markSpeaker(parsed.slot, parsed.player_name);
             }
@@ -1557,9 +1640,11 @@ NETPLAY_LOBBY_JS = r"""(() => {
         };
       };
 
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      // Another offer may arrive during any of these waits and replace this connection.
+      await conn.setRemoteDescription(new RTCSessionDescription(offer));
+      if (conn !== pc) return;
       remoteDescSet = true;
-      const audioTransceivers = pc.getTransceivers().filter((t) => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
+      const audioTransceivers = conn.getTransceivers().filter((t) => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
       if (audioTransceivers.length >= 2) {
         voiceTransceiver = audioTransceivers[audioTransceivers.length - 1];
         voiceTransceiver.direction = 'sendrecv';
@@ -1569,11 +1654,14 @@ NETPLAY_LOBBY_JS = r"""(() => {
       }
       while (pendingCands.length) {
         const c = pendingCands.shift();
-        try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
+        try { await conn.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
       }
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      emitEvent('webrtc-signal', { target: sender, answer: { type: 'answer', sdp: answer.sdp } });
+      const answer = await conn.createAnswer();
+      await conn.setLocalDescription(answer);
+      if (conn !== pc) return;
+      const reply = { type: 'answer', sdp: answer.sdp };
+      if (offer.rompOffer !== undefined) reply.rompOffer = offer.rompOffer;
+      emitEvent('webrtc-signal', { target: sender, answer: reply });
     }
 
     ws.onmessage = async (ev) => {
@@ -1606,11 +1694,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
           if (keys.length && roster[keys[0]]) hostSid = roster[keys[0]].socketId;
           statusEl.textContent = `P${playerIndex + 1} · Waiting for Host video…`;
           waitSub.textContent = `Connected as P${playerIndex + 1} (${playerName}). Waiting for video stream…`;
-          setTimeout(() => {
-            if (!pc && !closed && hostSid) {
-              emitEvent('webrtc-signal', { target: hostSid, requestRenegotiate: true });
-            }
-          }, 2500);
+          if (!pc) setLinkTimer(FIRST_OFFER_MS);
         } catch (err) {
           waitSub.textContent = 'Failed to join room: ' + err.message;
         }
@@ -1632,19 +1716,32 @@ NETPLAY_LOBBY_JS = r"""(() => {
         try { arr = JSON.parse(msg.slice(2)); } catch (e) { return; }
         const [evName, data] = arr;
         if (evName === 'users-updated' && data && typeof data === 'object') {
-          currentRoster = data;
+          if (!hostListed) return; // Its numbering no longer matches the Host's.
           const keys = Object.keys(data);
+          if (hostSid && !keys.some((k) => data[k] && data[k].socketId === hostSid)) {
+            if (linkState === 'down') {
+              markHostEnded('The Host ended the stream.');
+            } else {
+              // When it means to leave, the Host says so on the DataChannel first.
+              hostListed = false;
+              goOnWithoutRomm();
+            }
+            return;
+          }
+          currentRoster = data;
           const idx = keys.indexOf(userid);
           if (idx >= 0) playerIndex = idx;
           if (!hostSid && keys.length && data[keys[0]]) {
             hostSid = data[keys[0]].socketId;
-          } else if (hostSid && !keys.some((k) => data[k] && data[k].socketId === hostSid)) {
-            markHostEnded('The Host ended the stream.');
           }
         } else if (evName === 'webrtc-signal' && data) {
+          if (hostSid && data.sender !== hostSid) return;
           if (data.offer) {
+            const offers = ++offerCount;
             handleOffer(data.sender, data.offer).catch((e) => {
+              if (offers !== offerCount) return; // A newer offer replaced this one.
               waitSub.textContent = 'WebRTC error: ' + e.message;
+              if (!closed && !hostEnded) linkFailed();
             });
           } else if (data.candidate) {
             if (remoteDescSet && pc) {
@@ -1665,7 +1762,11 @@ NETPLAY_LOBBY_JS = r"""(() => {
 
     ws.onerror = () => { waitSub.textContent = 'WebSocket connection error.'; };
     ws.onclose = () => {
-      if (!closed) {
+      if (closed || hostEnded) return;
+      if (linkState !== 'down') {
+        if (hostListed) goOnWithoutRomm();
+      } else {
+        setLinkTimer(null);
         statusEl.textContent = 'Disconnected';
         waitSub.textContent = 'Connection closed.';
         waitEl.style.display = 'flex';
@@ -1675,6 +1776,7 @@ NETPLAY_LOBBY_JS = r"""(() => {
     activeSession = {
       close() {
         closed = true;
+        clearTimeout(linkTimer);
         stopMicCapture();
         clearInterval(speakerPruneTimer);
         activeSpeakers.clear();
@@ -1693,9 +1795,20 @@ NETPLAY_LOBBY_JS = r"""(() => {
         }
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('keyup', onKeyUp, true);
-        try { emitEvent('leave-room'); } catch (e) {}
-        try { ws.close(); } catch (e) {}
-        try { if (pc) pc.close(); } catch (e) {}
+        // Only a RomP Host, which says which encoder it uses, understands this. Without it, the Host
+        // can't tell leaving from losing RomM.
+        let goodbye = 0;
+        if (hostEncoder && inputDc && inputDc.readyState === 'open') {
+          try {
+            inputDc.send(JSON.stringify({ type: 'guest-left' }));
+            goodbye = 100;
+          } catch (e) {}
+        }
+        setTimeout(() => {
+          try { emitEvent('leave-room'); } catch (e) {}
+          try { ws.close(); } catch (e) {}
+          try { if (pc) pc.close(); } catch (e) {}
+        }, goodbye);
         videoEl.srcObject = null;
         overlay.classList.remove('open');
       }
