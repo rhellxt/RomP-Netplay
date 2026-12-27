@@ -11,6 +11,7 @@ version, including those never published, and work users don't see (scripts, CI,
 | Version | Date | Status |
 |---|---|---|
 | [Unreleased](#unreleased) | | In progress |
+| [netplay.26](#netplay26) | 2026-12-27 | Being published |
 | [netplay.25](#netplay25) | 2026-12-22 | [Published](https://github.com/rhellxt/RomP-Netplay/releases/tag/v0.25.0-netplay.25) |
 | [netplay.24](#netplay24) | 2026-12-22 | Tagged, not published |
 | [netplay.23](#netplay23) | 2026-12-22 | Tagged, never published |
@@ -22,6 +23,10 @@ version, including those never published, and work users don't see (scripts, CI,
 All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no commit of their own.
 
 ## Unreleased
+
+## netplay.26
+
+2026-12-27. Netplay sessions go on through dropouts, with fixes to controls, video, sound and voice.
 
 - **Netplay:** losing RomM no longer ends the game, on the Host, in RomP or in the browser; Guests
   reconnect after a dropout, and a failed first connection is tried again.
@@ -47,6 +52,14 @@ All are based on RomP 0.25.0. Numbers missing here (3, 15 to 18 and 22) have no 
 - **AI models:** in Antigravity, hooks refuse whole reads of long files and unfiltered build output, and
   check the documentation before the agent finishes.
 - **CI:** `cargo deny` ignores RUSTSEC-2026-0724 (`zbus`) until Slint accepts a fixed version.
+
+Commits: [`7ebbdb7`](https://github.com/rhellxt/RomP-Netplay/commit/7ebbdb7), [`a730a2c`](https://github.com/rhellxt/RomP-Netplay/commit/a730a2c),
+[`30643f3`](https://github.com/rhellxt/RomP-Netplay/commit/30643f3), [`eda3608`](https://github.com/rhellxt/RomP-Netplay/commit/eda3608),
+[`7c3105d`](https://github.com/rhellxt/RomP-Netplay/commit/7c3105d), [`11ad849`](https://github.com/rhellxt/RomP-Netplay/commit/11ad849),
+[`6174481`](https://github.com/rhellxt/RomP-Netplay/commit/6174481), [`b3eab44`](https://github.com/rhellxt/RomP-Netplay/commit/b3eab44),
+[`0a5d42b`](https://github.com/rhellxt/RomP-Netplay/commit/0a5d42b), [`b5d3297`](https://github.com/rhellxt/RomP-Netplay/commit/b5d3297),
+[`4a1ecbc`](https://github.com/rhellxt/RomP-Netplay/commit/4a1ecbc), [`e6e6236`](https://github.com/rhellxt/RomP-Netplay/commit/e6e6236),
+[`7092476`](https://github.com/rhellxt/RomP-Netplay/commit/7092476), [`86e39b8`](https://github.com/rhellxt/RomP-Netplay/commit/86e39b8).
 
 ## netplay.25
 

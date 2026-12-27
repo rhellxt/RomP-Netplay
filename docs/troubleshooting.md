@@ -86,9 +86,9 @@ Checked on 2026-12-22:
   build for macOS.
 - **Up to `netplay.25`, Netplay sessions are fragile** (found on 2026-12-27): losing RomM or a dropout
   of 5 seconds ends them; when a player leaves, the controls of those after them can stay on the wrong
-  port; and a Guest who joins a paused game sees no picture. It is fixed in the code but not in a
-  published version yet. Until then, everyone who is affected has to join again. Browser players also
-  need the [patch](romm-server.md) applied again after the update.
+  port; and a Guest who joins a paused game sees no picture. `netplay.26` fixes it: the Host and the
+  Guests should update. On servers with the [patch](romm-server.md), browser players also need it
+  applied again.
 - **TURN over TCP or TLS doesn't work in RomP**, a limit of the WebRTC library. Use TURN over UDP.
 - **CI can fail for lack of a macOS machine** ("The job was not acquired by Runner"). It says nothing
   about the code: check the other jobs, and run the failed one again later.

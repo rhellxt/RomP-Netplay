@@ -12,7 +12,7 @@ lockstep or rollback.
 
 - Repository: `rhellxt/RomP-Netplay`, main branch `main`. Upstream: `RompEmu/RomP`.
 - Version: `version` in `Cargo.toml` + `NETPLAY_VERSION` in `crates/romp-netplay/src/lib.rs`
-  (e.g. `0.25.0-netplay.25`).
+  (e.g. `0.25.0-netplay.26`).
 
 ## Spending few tokens
 

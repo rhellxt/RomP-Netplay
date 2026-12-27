@@ -4,6 +4,12 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.25.0-netplay.26] - 2026-12-27
+
+> **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.
+
+Netplay sessions now survive dropouts. For the best result, the Host and the Guests should all update.
+
 > **RomM servers with the Netplay patch:** apply the [patch](docs/romm-server.md) again so that browser players get these fixes.
 
 ### Changed
