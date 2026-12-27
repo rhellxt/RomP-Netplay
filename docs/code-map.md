@@ -18,8 +18,13 @@ code moves, and add one when finding something took several searches.
 
 | Task | File | Search for |
 |---|---|---|
-| Host: room, peers, offer, encoding threads | `crates/romp-netplay/src/host.rs` | `run_host`, `handle_users_updated`, `create_peer_and_offer`, `video_encode_loop`, `audio_encode_loop` |
-| Guest: joining, receiving video and audio | `crates/romp-netplay/src/guest.rs` | `run_guest_loop`, `attach_guest_callbacks`, `run_video_track_reader` |
+| Host: room, peers, offer, encoding threads | `crates/romp-netplay/src/host.rs` | `run_host`, `impl Room`, `users_updated`, `create_peer`, `video_encode_loop`, `audio_encode_loop` |
+| Guest: joining, receiving video and audio | `crates/romp-netplay/src/guest.rs` | `run_guest_loop`, `impl Session`, `attach_guest_callbacks`, `run_video_track_reader` |
+| When the Guest reconnects or gives up | `crates/romp-netplay/src/link.rs` | `LinkWatch` |
+| Packet order, waiting for a whole picture | `crates/romp-netplay/src/video_rx.rs` | `VideoReceiver` |
+| Voices mixed for browsers | `crates/romp-netplay/src/voice_mix.rs` | `VoiceMixer` |
+| STUN and TURN servers | `crates/romp-netplay/src/ice.rs` | `resolve` |
+| Tests of whole rooms, with a fake RomM | `crates/romp-netplay/tests/room.rs` | `struct Romm` |
 | Quality presets, GPU encoders, OpenH264, Opus | `crates/romp-netplay/src/media.rs` | `StreamQuality`, `probe_hw_backend`, `append_backend_args`, `FfmpegHwPipe` |
 | Rooms and signals over Socket.IO | `crates/romp-netplay/src/signaling.rs` | `SignalingClient`, `handle_event` |
 | Socket.IO packets | `crates/romp-netplay/src/socketio.rs` | |

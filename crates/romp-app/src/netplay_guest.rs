@@ -6,8 +6,7 @@ use romp_netplay::{GuestAudioQueue, GuestConfig, GuestEvent, NetplayGuest};
 use romp_proto::msg::PadState;
 use sdl3_sys::audio::{
     SDL_AudioFormat, SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream,
-    SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData, SDL_ResumeAudioStreamDevice,
-    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+    SDL_OpenAudioDeviceStream, SDL_ResumeAudioStreamDevice, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
 };
 use sdl3_sys::init::{SDL_InitSubSystem, SDL_INIT_AUDIO};
 use slint::{
@@ -17,7 +16,11 @@ use slint::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use tr::tr;
 use tracing::{info, warn};
+
+/// The most the game's sound may be behind before what is waiting is dropped.
+const MAX_GAME_DELAY_MS: usize = 160;
 
 /// Active Netplay Guest session window, audio stream, and 60 Hz poll timer.
 pub struct GuestSession {
@@ -100,13 +103,8 @@ impl GuestAudioOutput {
         if samples.is_empty() {
             return;
         }
-        let Ok(bytes) = i32::try_from(std::mem::size_of_val(samples)) else {
-            return;
-        };
-        // SAFETY: `self.stream` is a live SDL_AudioStream and `samples` is valid for `bytes` bytes.
-        unsafe {
-            SDL_PutAudioStreamData(self.stream, samples.as_ptr().cast(), bytes);
-        }
+        // SAFETY: `self.stream` is live until `drop` and was opened as stereo `i16`.
+        unsafe { crate::voice::play_without_delay(self.stream, samples, 2, MAX_GAME_DELAY_MS) };
     }
 }
 
@@ -296,6 +294,9 @@ pub fn open_guest_session(
             let target = !guard.voice.is_enabled();
             guard.voice.set_enabled(target);
             let active = guard.voice.is_enabled();
+            if target && !active {
+                guard.push_toast(tr!("Could not open the microphone.").into());
+            }
             if let Some(w) = weak.upgrade() {
                 w.set_mic_enabled(active);
             }
@@ -322,6 +323,7 @@ pub fn open_guest_session(
             guard.voice.set_mic_id(id);
             if let Some(w) = weak.upgrade() {
                 w.set_mic_label(name.into());
+                w.set_mic_enabled(guard.voice.is_enabled());
             }
         });
     }
@@ -437,6 +439,17 @@ pub fn open_guest_session(
                             w.set_status_text(format!("WebRTC: {s}").into());
                         }
                     }
+                    GuestEvent::Reconnecting => {
+                        let line = tr!("Connection to the Host lost. Reconnecting…");
+                        w.set_status_text(line.as_str().into());
+                        guard.push_toast(line.into());
+                    }
+                    GuestEvent::RommLost => {
+                        guard.push_toast(
+                            tr!("Connection to RomM lost. The game goes on, without chat or new players.")
+                                .into(),
+                        );
+                    }
                     GuestEvent::HostInfo { encoder, .. } => {
                         guard.host_encoder = encoder;
                     }
@@ -458,14 +471,7 @@ pub fn open_guest_session(
                         guard.voice.play_remote(slot, &player_name, &opus);
                     }
                     GuestEvent::HostLeft => {
-                        guard.host_ended = true;
-                        guard.voice.shutdown();
-                        guard.speakers_model.set_vec(Vec::new());
-                        guard.speakers_last.clear();
-                        w.set_mic_enabled(false);
-                        w.set_has_video(false);
-                        w.set_host_ended(true);
-                        w.set_menu_open(false);
+                        guard.show_end(&w);
                         w.set_status_text("The Host ended the stream.".into());
                         w.set_error_text("".into());
                     }
@@ -474,6 +480,10 @@ pub fn open_guest_session(
                     }
                     GuestEvent::Stopped => {
                         if !guard.host_ended {
+                            // Otherwise the last picture would stay, as if the game had frozen.
+                            if w.get_has_video() {
+                                guard.show_end(&w);
+                            }
                             w.set_status_text("Disconnected.".into());
                         }
                     }
@@ -622,6 +632,18 @@ impl GuestSession {
 const CHAT_TOAST_TTL: Duration = Duration::from_secs(6);
 
 impl GuestState {
+    /// Replaces the picture with the screen that says why it ended.
+    fn show_end(&mut self, w: &NetplayGuestWindow) {
+        self.host_ended = true;
+        self.voice.shutdown();
+        self.speakers_model.set_vec(Vec::new());
+        self.speakers_last.clear();
+        w.set_mic_enabled(false);
+        w.set_has_video(false);
+        w.set_host_ended(true);
+        w.set_menu_open(false);
+    }
+
     fn push_toast(&mut self, line: SharedString) {
         self.chat_toasts.push((Instant::now(), line));
         if self.chat_toasts.len() > 4 {

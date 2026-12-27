@@ -142,7 +142,7 @@ Details: **[docs/architecture.md](docs/architecture.md)** and **[docs/netplay.md
 | Problem | Quick fix |
 |---|---|
 | Can't open or join a room | Apply the RomM patch again and check WebSocket in your proxy |
-| Joins, but no video | Restrictive network: set up TURN in RomM |
+| Joins, but no video | Restrictive network: set up TURN (over UDP) in RomM |
 | Shows `CPU · OpenH264` although there is a GPU | Install `ffmpeg` and restart RomP |
 | Stuttering video | Lower **Stream quality** |
 | AppImage complains about FUSE | `./RomP-*.AppImage --appimage-extract-and-run` |

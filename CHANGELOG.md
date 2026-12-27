@@ -4,6 +4,26 @@ All notable changes to Romp are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+> **RomM servers with the Netplay patch:** apply the [patch](docs/romm-server.md) again so that browser players get these fixes.
+
+### Changed
+
+- Losing the connection to RomM no longer ends a Netplay game. Those playing go on with video, sound, controls and voice; the chat and new players come back when the Host opens another room.
+- Guests, in RomP and in browsers, reconnect by themselves when the connection to the Host drops.
+
+### Fixed
+
+- When a player left, the controls of those after them could stay on the wrong port.
+- Closing a Netplay room and opening another could end the new one.
+- A Guest with a bad connection could hold up the whole room.
+- Joining a paused game showed no picture.
+- A lost network packet no longer shows a broken picture, and sound no longer stays late after a hiccup.
+- Several people speaking at once are heard together, not one after the other.
+- A GPU encoder that hangs no longer freezes Netplay: the processor takes over.
+- One invalid STUN or TURN server in RomM no longer prevents every connection.
+- The microphone no longer shows as on when it could not be opened.
+- A button already held when a Guest connects counts.
+
 ## [0.25.0-netplay.25] - 2026-12-22
 
 > **Prototype / Early Testing Release:** RomP Netplay is still under active development and testing.

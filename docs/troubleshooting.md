@@ -26,7 +26,10 @@ before sharing.
 | Error opening a room, or the room is refused | RomM 5.5.x without the patch, or the patch was lost when the container was recreated | Apply the [patch](romm-server.md) and restart RomM |
 | Authorization error right after pairing | Token revoked or without permission | Pair again in Settings |
 | Timeout while connecting | Proxy without WebSocket on `/netplay/socket.io/` | Fix the proxy ([example](romm-server.md#network)) |
-| Joins the room but no video; `WebRTC peer state changed` ends in `failed` | Restrictive NAT or CGNAT | Set up TURN in RomM |
+| Joins the room but no video; `WebRTC peer state changed` ends in `failed` | Restrictive NAT or CGNAT, or TURN offered only over TCP or TLS | Set up [TURN over UDP](romm-server.md#network) in RomM |
+| *Connection to RomM lost* during a game | RomM restarted, or the proxy or network cut the connection | Go on playing; the Host opens another room to get the chat and new players back. If it repeats, raise the proxy's WebSocket timeout |
+| *Connection to the Host lost. Reconnecting…* | The network between Host and Guest failed | It reconnects by itself; join again if it gives up |
+| *Could not open the microphone* | No microphone, or another program is using it | Choose another *Microphone* and turn *Mic* on again |
 | Room missing from the global lobby | The lobby starts from games with activity in RomM | Look on the game's page; use *Refresh* |
 | HUD shows `CPU · OpenH264` although there is a GPU | `ffmpeg` missing or without the encoder | Install `ffmpeg`; check with `ffmpeg -encoders \| grep h264`; restart RomP |
 | VA-API not detected on a computer with two GPUs | RomP only uses `/dev/dri/renderD128` | No setting for this today |
@@ -81,6 +84,12 @@ Checked on 2026-12-22:
 - **`netplay.23` and `netplay.24` have tags but no release:** GitHub provided no macOS machine within
   15 minutes, so publishing didn't run. Their changes are part of `netplay.25`, and releases no longer
   build for macOS.
+- **Up to `netplay.25`, Netplay sessions are fragile** (found on 2026-12-27): losing RomM or a dropout
+  of 5 seconds ends them; when a player leaves, the controls of those after them can stay on the wrong
+  port; and a Guest who joins a paused game sees no picture. It is fixed in the code but not in a
+  published version yet. Until then, everyone who is affected has to join again. Browser players also
+  need the [patch](romm-server.md) applied again after the update.
+- **TURN over TCP or TLS doesn't work in RomP**, a limit of the WebRTC library. Use TURN over UDP.
 - **CI can fail for lack of a macOS machine** ("The job was not acquired by Runner"). It says nothing
   about the code: check the other jobs, and run the failed one again later.
 - **On Linux, another local program can cut RomP off from D-Bus** (RUSTSEC-2026-0724, in `zbus` 5.x),

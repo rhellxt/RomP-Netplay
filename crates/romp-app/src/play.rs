@@ -335,10 +335,11 @@ struct Game {
     netplay_launch: Option<NetplayLaunch>,
     netplay_open: Cell<bool>,
     netplay_host: RefCell<Option<romp_netplay::NetplayHost>>,
-    netplay_events: (
-        std::sync::mpsc::Sender<romp_netplay::HostEvent>,
-        std::sync::mpsc::Receiver<romp_netplay::HostEvent>,
-    ),
+    /// Events of the current room only. Each room has its own channel, so that one still closing
+    /// can't end the next.
+    netplay_events: RefCell<Option<std::sync::mpsc::Receiver<romp_netplay::HostEvent>>>,
+    /// RomM can't be reached, but the room goes on with the guests already in it.
+    netplay_offline: Cell<bool>,
     netplay_auth: (
         std::sync::mpsc::Sender<NetplayAuthReady>,
         std::sync::mpsc::Receiver<NetplayAuthReady>,
@@ -1466,12 +1467,15 @@ impl Game {
         if self.netplay_mics.borrow().is_empty() {
             self.refresh_netplay_mics();
         }
-        let next = {
+        let (wanted, next) = {
             let mut voice = self.netplay_voice.borrow_mut();
-            let target = !voice.is_enabled();
-            voice.set_enabled(target);
-            voice.is_enabled()
+            let wanted = !voice.is_enabled();
+            voice.set_enabled(wanted);
+            (wanted, voice.is_enabled())
         };
+        if wanted && !next {
+            flash(self.primary(), tr!("Could not open the microphone."));
+        }
         self.primary().set_netplay_mic_enabled(next);
     }
 
@@ -1488,9 +1492,14 @@ impl Game {
         let next = (cur + delta).rem_euclid(len) as usize;
         self.netplay_mic_index.set(next);
         let dev = &mics[next];
-        self.netplay_voice.borrow_mut().set_mic_id(dev.id);
+        let enabled = {
+            let mut voice = self.netplay_voice.borrow_mut();
+            voice.set_mic_id(dev.id);
+            voice.is_enabled()
+        };
         self.primary()
             .set_netplay_mic_label(dev.name.clone().into());
+        self.primary().set_netplay_mic_enabled(enabled);
     }
 
     fn step_netplay_mic_volume(&self, delta: i32) {
@@ -1591,6 +1600,13 @@ impl Game {
         if trimmed.is_empty() {
             return;
         }
+        if self.netplay_offline.get() {
+            flash(
+                self.primary(),
+                tr!("There is no chat while RomM can't be reached."),
+            );
+            return;
+        }
         if let Some(host) = self.netplay_host.borrow().as_ref() {
             host.send_chat(trimmed.to_string());
             let name = self.primary().get_netplay_player_name().to_string();
@@ -1623,6 +1639,8 @@ impl Game {
         if let Some(mut host) = self.netplay_host.borrow_mut().take() {
             host.stop();
         }
+        self.netplay_events.borrow_mut().take();
+        self.netplay_offline.set(false);
         self.netplay_voice.borrow_mut().shutdown();
         self.netplay_speakers_model.set_vec(Vec::new());
         self.netplay_speakers_last.borrow_mut().clear();
@@ -1640,6 +1658,11 @@ impl Game {
         ui.set_netplay_label("Netplay (Host)".into());
         ui.set_netplay_status("Host a WebRTC room for RomM browser players.".into());
         ui.set_netplay_players(ModelRc::new(VecModel::default()));
+    }
+
+    fn next_netplay_event(&self) -> Option<romp_netplay::HostEvent> {
+        let events = self.netplay_events.borrow();
+        events.as_ref()?.try_recv().ok()
     }
 
     fn poll_netplay(&self) {
@@ -1678,7 +1701,8 @@ impl Game {
                     ui.set_netplay_connecting(true);
                     ui.set_netplay_status("Opening room on RomM…".into());
                     let audio = self.session.borrow().audio.clone();
-                    let ev_tx = self.netplay_events.0.clone();
+                    let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+                    *self.netplay_events.borrow_mut() = Some(ev_rx);
                     let host =
                         romp_netplay::NetplayHost::start(&launch.rt, config, audio, move |ev| {
                             let _ = ev_tx.send(ev);
@@ -1693,7 +1717,7 @@ impl Game {
             }
         }
 
-        while let Ok(event) = self.netplay_events.1.try_recv() {
+        while let Some(event) = self.next_netplay_event() {
             let ui = self.primary();
             match event {
                 romp_netplay::HostEvent::RoomOpened { room_name, .. } => {
@@ -1721,9 +1745,11 @@ impl Game {
                         players.into_iter().map(Into::into).collect();
                     ui.set_netplay_players(ModelRc::new(VecModel::from(model)));
                     ui.set_netplay_label(format!("Netplay  ·  Live ({count})").into());
-                    ui.set_netplay_status(
-                        format!("Room live  ·  {count} player(s) connected").into(),
-                    );
+                    if !self.netplay_offline.get() {
+                        ui.set_netplay_status(
+                            format!("Room live  ·  {count} player(s) connected").into(),
+                        );
+                    }
                     let new_remote = self.netplay_remote_ports.borrow().len();
                     if new_remote > prev_count {
                         flash(ui, format!("Netplay: Player {} joined", new_remote + 1));
@@ -1753,6 +1779,14 @@ impl Game {
                     self.netplay_voice
                         .borrow_mut()
                         .play_remote(slot, &player_name, &opus);
+                }
+                romp_netplay::HostEvent::RommLost => {
+                    self.netplay_offline.set(true);
+                    let line = tr!(
+                        "Connection to RomM lost. The game goes on, without chat or new players."
+                    );
+                    ui.set_netplay_status(line.as_str().into());
+                    flash(ui, line);
                 }
                 romp_netplay::HostEvent::Error(err) => {
                     self.stop_netplay_host();
@@ -1983,7 +2017,8 @@ pub fn launch(
             netplay_launch: opts.netplay.clone(),
             netplay_open: Cell::new(false),
             netplay_host: RefCell::new(None),
-            netplay_events: std::sync::mpsc::channel(),
+            netplay_events: RefCell::new(None),
+            netplay_offline: Cell::new(false),
             netplay_auth: std::sync::mpsc::channel(),
             netplay_ffmpeg_done: std::sync::mpsc::channel(),
             netplay_remote_ports: RefCell::default(),

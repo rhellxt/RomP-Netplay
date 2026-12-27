@@ -1,6 +1,7 @@
 # Netplay
 
 Implemented in `crates/romp-netplay`, compatible with RomM 5.5.x and EmulatorJS's `netplay.js`.
+
 The files and their roles are in the [code map](code-map.md#netplay).
 
 ## Connecting
@@ -27,10 +28,18 @@ sequenceDiagram
 - The RomM token goes in `Authorization: Bearer` and in Socket.IO's `auth.token`. Stock RomM ignores
   that token, hence the patch ([romm-server.md](romm-server.md)).
 - The Host always makes the offer. The Guest asks to renegotiate if none arrives within 2.5 s.
+- RomP numbers its offers (`rompOffer`, inside `offer`), and RomP's Guest and web player repeat the
+  number in the answer. The Host ignores an answer to an offer it has already replaced. EmulatorJS
+  sends no number, and its answers are always accepted.
 - RomP's global lobby finds rooms through the games listed in `GET /api/activity`; a game's page
   asks only for that game's rooms.
-- Rooms hold 2 to 4 players. The Host is P1; the others follow the key order in `users-updated`.
-- Timeouts: 15 s to connect and for each acknowledgement from RomM.
+- Rooms hold 2 to 4 players. The Host is P1; the others follow the key order in `users-updated`. When
+  someone leaves, RomM renumbers those after them: with P2 gone, P3 becomes P2, and their controls and
+  voice move to that port.
+- Timeouts: 15 s to connect and for each acknowledgement from RomM, 8 s to fetch the ICE servers, 2 s
+  for RomM to confirm leaving the room.
+- An ICE server with an invalid address or without credentials is skipped, with a `warn!` that gives
+  its position in the list. TURN works over UDP only: webrtc-rs doesn't support TCP or TLS.
 
 ## Media
 
@@ -49,6 +58,12 @@ sequenceDiagram
 - Only the newest frame is encoded; nothing waits for the network. A new Guest or a PLI/FIR request
   marks the next frame as a keyframe. That works with OpenH264; the `ffmpeg` pipe doesn't get the
   request and makes a keyframe every 30 frames.
+- A keyframe is made at most every 300 ms, however many are asked for. A Guest who joins a paused game
+  gets its last picture.
+- The Guest waits up to 130 ms for a late packet. If one is lost, it keeps the last good picture and
+  asks for a keyframe instead of showing a broken one.
+- The Guest drops sound that falls more than 160 ms behind (200 ms for voices), so that a hiccup
+  doesn't leave a permanent delay.
 - Game audio: Opus, 48 kHz stereo, 20 ms packets.
 
 ## DataChannels
@@ -60,15 +75,18 @@ sequenceDiagram
 | `{"player":1,"index":8,"value":1}` | Guest → Host | Button or analog stick |
 | `{"type":"host-info","encoder":"…","hw":true}` | Host → Guest | Encoder in use |
 | `{"type":"voice-speaking","slot":1,"player_name":"…"}` | Host → Guest | Who is speaking |
+| `{"type":"player-slot","slot":2}` | Host → Guest | Its number, when RomM can't say it any more |
 | `{"type":"host-left"}` | Host → Guest | The Host ended the room |
+| `{"type":"guest-left"}` | Guest → Host | The Guest left, rather than lost RomM. Sent only to a RomP Host |
 
 Indices 0–15 are the libretro buttons (B, Y, Select, Start, ↑, ↓, ←, →, A, X, L, R, L2, R2, L3, R3);
 16–23 are the analog stick directions, with values from 0 to 32767; 24–29 are EmulatorJS hotkeys and
-are ignored. The Host replaces `player` with the port assigned to the Guest.
+are ignored. The Host replaces `player` with the port assigned to the Guest. When the channel opens or
+the connection comes back, the Guest sends its whole controller, so a button already held counts.
 
 **`voice`** (unordered, no retransmission): the first byte is the player's slot and the rest is a
 20 ms mono Opus packet. Browsers use a WebRTC audio track instead of this channel. The Host relays
-each Guest's voice to the others.
+each Guest's voice to the others: RomP gets each one separately, and browsers get them mixed.
 
 Chat goes through RomM (`data-message`), not WebRTC.
 
@@ -76,15 +94,35 @@ Chat goes through RomM (`data-message`), not WebRTC.
 
 | Failure | What happens |
 |---|---|
-| The GPU encoder doesn't start or dies | `warn!`, switches to OpenH264 and updates the HUD |
-| RomM has no ICE servers | Uses Google's public STUN |
+| The GPU encoder doesn't start, dies or hangs | `warn!`, switches to OpenH264 and updates the HUD. It counts as hung after 3 s and 30 frames without output, or 5 s in the first test |
+| RomM has no usable ICE servers | Uses Google's public STUN |
 | A Guest doesn't connect | Logged; the room goes on. Held buttons are released |
+| A Guest is too slow to receive | Each has its own queue; after 2 s without progress its messages are dropped, without holding up the others |
+| The connection between Host and Guest drops | See [Reconnecting](#reconnecting) |
 | No sound output on the Guest | It goes on muted |
 | No microphone | Logged; everything else goes on |
-| The connection to RomM drops | The Netplay session ends; on the Host the game goes on |
+| The connection to RomM drops | Video, sound, controls and voice go on, with a notice. There is no chat and nobody new can join until the Host opens another room. The room ends when the last Guest leaves |
 | The Host leaves | The Guest sees the end screen and **Leave Room** |
 
-There is no automatic reconnection to the room after the connection to RomM drops.
+### Reconnecting
+
+The Guest, in RomP or in a browser, follows the rules in `link.rs`:
+
+- A connection that drops has 6 s to recover by itself. After that, or as soon as it fails, the Guest
+  asks the Host for a new one: up to 4 attempts, 12 s each.
+- Asking needs RomM on both sides. Without it, the Guest waits 10 s more and then ends.
+- A Host that leaves says so on the DataChannel. If RomM merely stops listing it, the Guest plays on.
+  The Host does the same with Guests who disappear from RomM without `guest-left`, and gives them the
+  first free port.
+
+There is no automatic reconnection to RomM: once it drops, the room keeps only those already in it.
+Browsers follow these rules only with the current [patch](romm-server.md) applied.
+
+## Testing whole rooms
+
+`crates/romp-netplay/tests/room.rs` runs a real Host and real Guests over WebRTC, with a stand-in for
+RomM's `netplay.py` whose connections can be cut. Add a case there when changing what happens as
+players leave or connections drop. It doesn't cover the web player.
 
 ## Testing signaling alone
 

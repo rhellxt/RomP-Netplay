@@ -146,7 +146,21 @@ impl RestClient {
         let Some(raw) = body.get("EJS_NETPLAY_ICE_SERVERS") else {
             return Ok(Vec::new());
         };
-        serde_json::from_value(raw.clone()).map_err(|e| Error::Decode(e.to_string()))
+        let Some(entries) = raw.as_array() else {
+            return Ok(Vec::new());
+        };
+        // One malformed entry must not discard the others, such as the only TURN server.
+        Ok(entries
+            .iter()
+            .enumerate()
+            .filter_map(|(entry, value)| match serde_json::from_value(value.clone()) {
+                Ok(server) => Some(server),
+                Err(err) => {
+                    tracing::warn!(entry, error = %err, "Ignoring a malformed ICE server from RomM");
+                    None
+                }
+            })
+            .collect())
     }
 
     /// Signs in via `POST /api/login` using HTTP Basic credentials and returns the `Cookie` header
@@ -240,6 +254,21 @@ mod tests {
         let rooms = client.list_rooms(42).await.unwrap();
         assert_eq!(rooms.len(), 1);
         assert_eq!(rooms["room-1"].room_name, "Mario Kart");
+    }
+
+    #[tokio::test]
+    async fn a_malformed_ice_server_does_not_discard_the_others() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/config"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "EJS_NETPLAY_ICE_SERVERS": [{ "url": "typo" }, { "urls": "stun:stun.example" }]
+            })))
+            .mount(&server)
+            .await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let client = RestClient::new(base, NetplayAuth::Anonymous).unwrap();
+        assert_eq!(client.fetch_ice_servers().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

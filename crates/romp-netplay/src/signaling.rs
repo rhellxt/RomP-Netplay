@@ -19,6 +19,7 @@ use url::Url;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ACK_TIMEOUT: Duration = Duration::from_secs(15);
+const LEAVE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Events pushed from RomM's `/netplay/socket.io` server to the client.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,10 +51,22 @@ fn quiet_limit(open: &Value) -> Duration {
     Duration::from_millis(ms("pingInterval", 25_000) + ms("pingTimeout", 60_000))
 }
 
-fn tls_config() -> rustls::ClientConfig {
+fn tls_config() -> Result<rustls::ClientConfig> {
     use rustls_platform_verifier::ConfigVerifierExt;
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    rustls::ClientConfig::with_platform_verifier().expect("platform certificate verifier")
+    crate::install_crypto_provider();
+    rustls::ClientConfig::with_platform_verifier()
+        .map_err(|e| Error::WebSocket(format!("no usable system certificates: {e}")))
+}
+
+/// Only `wss` needs the system's certificates: a plain `ws` server works without any installed.
+fn connector(url: &Url) -> Result<tokio_tungstenite::Connector> {
+    if url.scheme() == "wss" {
+        Ok(tokio_tungstenite::Connector::Rustls(
+            Arc::new(tls_config()?),
+        ))
+    } else {
+        Ok(tokio_tungstenite::Connector::Plain)
+    }
 }
 
 struct AckPayload {
@@ -104,7 +117,7 @@ impl SignalingClient {
             request.headers_mut().insert(COOKIE, val);
         }
 
-        let connector = tokio_tungstenite::Connector::Rustls(Arc::new(tls_config()));
+        let connector = connector(&url)?;
         let (mut ws, _) = tokio::time::timeout(
             CONNECT_TIMEOUT,
             tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector)),
@@ -282,9 +295,15 @@ impl SignalingClient {
         }
     }
 
-    /// Leaves the current room (`leave-room`).
-    pub fn leave_room(&self) -> Result<()> {
-        self.emit("leave-room", None)
+    /// Leaves the current room (`leave-room`) and waits briefly for RomM to confirm it.
+    ///
+    /// Dropping the client right after queueing the message would close the socket before it is
+    /// written, leaving the room to RomM's disconnect handling.
+    pub async fn leave_room(&self) -> Result<()> {
+        tokio::time::timeout(LEAVE_TIMEOUT, self.emit_with_ack("leave-room", None))
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map(|_| ())
     }
 
     /// Sends a WebRTC SDP offer/answer, ICE candidate, or renegotiation request (`webrtc-signal`).
@@ -461,6 +480,37 @@ mod tests {
             .send_signal(&OutgoingSignal::offer("guest-sid", "v=0-offer"))
             .unwrap();
 
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn plain_websocket_needs_no_certificates() {
+        let url = Url::parse("ws://romm.home/").unwrap();
+        assert!(matches!(
+            connector(&url),
+            Ok(tokio_tungstenite::Connector::Plain)
+        ));
+    }
+
+    #[tokio::test]
+    async fn leave_room_reaches_the_server_before_the_client_is_dropped() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.send(Message::text(OPEN)).await.unwrap();
+            let _ = ws.next().await;
+            ws.send(Message::text(r#"40{"sid":"s1"}"#)).await.unwrap();
+            let leave = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(leave.as_str(), r#"421["leave-room"]"#);
+            ws.send(Message::text("431[]")).await.unwrap();
+        });
+        let (client, _events) = SignalingClient::connect(&base, &NetplayAuth::Anonymous)
+            .await
+            .unwrap();
+        client.leave_room().await.unwrap();
+        drop(client);
         server.await.unwrap();
     }
 
