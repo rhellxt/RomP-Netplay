@@ -2138,6 +2138,18 @@ msgstr ""
 msgid "Not set"
 msgstr ""
 
+#: crates/romp-app/src/netplay_guest.rs crates/romp-app/src/play.rs
+msgid "Could not open the microphone."
+msgstr ""
+
+#: crates/romp-app/src/netplay_guest.rs
+msgid "Connection to the Host lost. Reconnecting…"
+msgstr ""
+
+#: crates/romp-app/src/netplay_guest.rs crates/romp-app/src/play.rs
+msgid "Connection to RomM lost. The game goes on, without chat or new players."
+msgstr ""
+
 #: crates/romp-app/src/pad_labels.rs
 msgid "D-pad up"
 msgstr ""
@@ -2252,6 +2264,10 @@ msgstr ""
 
 #: crates/romp-app/src/play.rs
 msgid "Port {}"
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "There is no chat while RomM can't be reached."
 msgstr ""
 
 #: crates/romp-app/src/play.rs
