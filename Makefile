@@ -232,7 +232,7 @@ dist-windows: build
 clean:
 	rm -rf $(DIST)
 
-check: file-sizes fmt-check clippy test deny typos workflows translations-check
+check: file-sizes docs-check fmt-check clippy test deny typos workflows translations-check
 
 file-sizes: SHELL := bash
 file-sizes:
@@ -268,6 +268,9 @@ pseudo: translations
 
 translations-check: translations
 	git diff --exit-code -- $(TRANSLATIONS)/*.pot
+
+docs-check:
+	python3 scripts/check_docs.py
 
 fmt-check:
 	cargo fmt --all --check
