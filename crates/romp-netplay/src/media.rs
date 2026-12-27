@@ -15,12 +15,24 @@ use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 const KEYFRAME_INTERVAL_FRAMES: u32 = 120;
+
+/// `-g` of every GPU encoder. The pipe can't ask for a keyframe, so this is also how many frames a
+/// new Guest may wait for one.
+const HW_KEYFRAME_INTERVAL_FRAMES: u32 = 30;
+
+/// How long `ffmpeg` and `nvidia-smi` may take to answer. A driver problem can hang them forever.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A GPU encoder that takes this long, and this many frames, without output has stopped working.
+/// Both are needed: a paused game sends no frames.
+const HW_STALL_TIMEOUT: Duration = Duration::from_secs(3);
+const HW_STALL_FRAMES: u32 = 30;
 
 /// Video streaming quality preset for the Netplay Host encoder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -144,7 +156,34 @@ pub fn is_ffmpeg_available() -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     configure_hidden_cmd(&mut cmd);
-    cmd.status().map(|s| s.success()).unwrap_or(false)
+    output_within(&mut cmd, PROBE_TIMEOUT).is_some_and(|out| out.status.success())
+}
+
+/// Runs `cmd` to the end and returns its output, or kills it and returns `None` after `timeout`.
+/// Only for commands that print little: the output is read after they exit, so more than a pipe
+/// holds would count as a timeout.
+fn output_within(cmd: &mut Command, timeout: Duration) -> Option<Output> {
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                warn!(program = ?cmd.get_program(), "Command took too long; stopping it");
+                break;
+            }
+            Err(err) => {
+                warn!(program = ?cmd.get_program(), error = %err, "Could not wait for command");
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 /// Clears any cached probe result and immediately re-probes for a hardware H.264 encoder.
@@ -155,6 +194,8 @@ pub fn refresh_video_encoder() -> EncoderInfo {
 
 /// Probes the system once for a working hardware H.264 encoder via `ffmpeg` and returns
 /// the detected encoder info (falling back to `CPU · OpenH264`).
+///
+/// The first call runs several processes: don't make it from the interface thread.
 pub fn detect_video_encoder() -> EncoderInfo {
     match detect_hw_backend() {
         Some(hw) => hw.info,
@@ -189,7 +230,7 @@ fn query_nvidia_gpu_name() -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     configure_hidden_cmd(&mut cmd);
-    let out = cmd.output().ok()?;
+    let out = output_within(&mut cmd, PROBE_TIMEOUT)?;
     if !out.status.success() {
         return None;
     }
@@ -267,15 +308,14 @@ fn probe_single_backend(backend: HwBackend) -> bool {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     configure_hidden_cmd(&mut cmd);
-    match cmd.output() {
-        Ok(out) => out.status.success() && out.stdout.len() > 8,
-        Err(_) => false,
-    }
+    output_within(&mut cmd, PROBE_TIMEOUT)
+        .is_some_and(|out| out.status.success() && out.stdout.len() > 8)
 }
 
 fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQuality) {
     let kbps = format!("{}k", quality.bitrate_bps() / 1000);
     let buf = format!("{}k", (quality.bitrate_bps() / 2000).max(500));
+    let gop = HW_KEYFRAME_INTERVAL_FRAMES.to_string();
     match backend {
         HwBackend::Nvenc => {
             cmd.args([
@@ -308,7 +348,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-bf",
                 "0",
                 "-g",
-                "30",
+                &gop,
                 "-forced-idr",
                 "1",
             ]);
@@ -330,7 +370,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-bf",
                 "0",
                 "-g",
-                "30",
+                &gop,
             ]);
         }
         HwBackend::Amf => {
@@ -354,7 +394,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-bf",
                 "0",
                 "-g",
-                "30",
+                &gop,
             ]);
         }
         HwBackend::Qsv => {
@@ -378,7 +418,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-bf",
                 "0",
                 "-g",
-                "30",
+                &gop,
             ]);
         }
         HwBackend::MediaFoundation => {
@@ -394,7 +434,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-profile:v",
                 "baseline",
                 "-g",
-                "30",
+                &gop,
             ]);
         }
         HwBackend::VideoToolbox => {
@@ -418,7 +458,7 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
                 "-bf",
                 "0",
                 "-g",
-                "30",
+                &gop,
             ]);
         }
     }
@@ -426,9 +466,16 @@ fn append_backend_args(cmd: &mut Command, backend: HwBackend, quality: StreamQua
 
 struct FfmpegHwPipe {
     child: Child,
-    stdin: Option<ChildStdin>,
+    /// Frames for the thread that writes them. `ffmpeg` can stop reading, and a blocked write here
+    /// would freeze the video with no way back.
+    frames: mpsc::SyncSender<Vec<u8>>,
+    /// Buffers the writer is done with, to use again.
+    spare: mpsc::Receiver<Vec<u8>>,
     rx: mpsc::Receiver<Bytes>,
     frames_written: u64,
+    last_output: Instant,
+    frames_since_output: u32,
+    stall_timeout: Duration,
 }
 
 impl FfmpegHwPipe {
@@ -478,11 +525,15 @@ impl FfmpegHwPipe {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
         configure_hidden_cmd(&mut cmd);
+        Self::from_command(cmd, HW_STALL_TIMEOUT)
+    }
 
+    /// Starts an encoder that reads raw frames from its input and writes H.264 to its output.
+    fn from_command(mut cmd: Command, stall_timeout: Duration) -> Result<Self> {
         let mut child = cmd
             .spawn()
             .map_err(|e| Error::Protocol(format!("spawn ffmpeg hw encoder: {e}")))?;
-        let stdin = child
+        let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| Error::Protocol("ffmpeg stdin unavailable".into()))?;
@@ -522,24 +573,50 @@ impl FfmpegHwPipe {
                     }
                 }
             })
-            .ok();
+            .map_err(|e| Error::Protocol(format!("start ffmpeg reader thread: {e}")))?;
+
+        let (frames, frames_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (spare_tx, spare) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("romp-netplay-hw-write".into())
+            .spawn(move || {
+                while let Ok(frame) = frames_rx.recv() {
+                    if stdin
+                        .write_all(&frame)
+                        .and_then(|()| stdin.flush())
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let _ = spare_tx.send(frame);
+                }
+            })
+            .map_err(|e| Error::Protocol(format!("start ffmpeg writer thread: {e}")))?;
 
         Ok(Self {
             child,
-            stdin: Some(stdin),
+            frames,
+            spare,
             rx,
             frames_written: 0,
+            last_output: Instant::now(),
+            frames_since_output: 0,
+            stall_timeout,
         })
     }
 
     fn encode_rgba(&mut self, rgba: &[u8], out: &mut Vec<Bytes>) -> Result<()> {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return Err(Error::Protocol("ffmpeg stdin closed".into()));
-        };
-        stdin
-            .write_all(rgba)
-            .and_then(|()| stdin.flush())
-            .map_err(|e| Error::Protocol(format!("ffmpeg write frame: {e}")))?;
+        let mut frame = self.spare.try_recv().unwrap_or_default();
+        frame.clear();
+        frame.extend_from_slice(rgba);
+        match self.frames.try_send(frame) {
+            // A full queue means the encoder is behind: skip this frame, as the next one is newer.
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err(Error::Protocol("ffmpeg closed its input".into()));
+            }
+        }
+        self.frames_since_output = self.frames_since_output.saturating_add(1);
         self.frames_written += 1;
 
         // Wait briefly for the next encoded AU, then drain ALL ready AUs in order
@@ -555,7 +632,15 @@ impl FfmpegHwPipe {
                 while let Ok(more) = self.rx.try_recv() {
                     out.push(more);
                 }
+                self.last_output = Instant::now();
+                self.frames_since_output = 0;
                 Ok(())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if self.frames_since_output >= HW_STALL_FRAMES
+                    && self.last_output.elapsed() >= self.stall_timeout =>
+            {
+                Err(Error::Protocol("ffmpeg stopped producing video".into()))
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -567,7 +652,7 @@ impl FfmpegHwPipe {
 
 impl Drop for FfmpegHwPipe {
     fn drop(&mut self) {
-        self.stdin.take();
+        // This also ends both threads: their pipes break.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -681,6 +766,16 @@ impl VideoEncoder {
 
     pub fn quality(&self) -> StreamQuality {
         self.quality
+    }
+
+    /// How many times a still image has to be encoded for a new Guest to see it: `ffmpeg` can't be
+    /// asked for a keyframe, and only delivers a frame once the next one arrives.
+    pub fn frames_to_keyframe(&self) -> u32 {
+        if self.hw.is_some() {
+            HW_KEYFRAME_INTERVAL_FRAMES + 2
+        } else {
+            1
+        }
     }
 
     /// Updates streaming quality live; re-initializes the active encoder on the next frame.
@@ -1131,6 +1226,52 @@ mod tests {
         let decoded = dec.decode_annex_b(&encoded).unwrap().unwrap();
         assert_eq!((decoded.width, decoded.height), (640, 480));
         assert_eq!(decoded.rgba.len(), 640 * 480 * 4);
+    }
+
+    #[cfg(unix)]
+    fn fake_encoder(script: &str, stall: Duration) -> FfmpegHwPipe {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        FfmpegHwPipe::from_command(cmd, stall).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_gpu_encoder_is_an_error_instead_of_a_freeze() {
+        // One never reads its input, the other reads it and says nothing.
+        for script in ["exec sleep 60", "cat >/dev/null; true"] {
+            let mut pipe = fake_encoder(script, Duration::from_millis(200));
+            let frame = vec![0u8; 640 * 480 * 4];
+            let start = Instant::now();
+            let mut out = Vec::new();
+            while pipe.encode_rgba(&frame, &mut out).is_ok() {
+                assert!(start.elapsed() < Duration::from_secs(10), "{script}");
+            }
+            assert!(out.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pause_is_not_a_hung_encoder() {
+        let mut pipe = fake_encoder("cat >/dev/null; true", Duration::from_millis(50));
+        let mut out = Vec::new();
+        pipe.encode_rgba(&[0; 64], &mut out).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        pipe.encode_rgba(&[0; 64], &mut out).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_that_hangs_is_stopped() {
+        let start = Instant::now();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("60").stdout(Stdio::piped());
+        assert!(output_within(&mut cmd, Duration::from_millis(100)).is_none());
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
