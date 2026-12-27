@@ -1,6 +1,6 @@
 # Contributing to RomP
 
-Thanks for wanting to help. This page covers reporting problems, building RomP, and sending a change. To help translate RomP you don't need any of it: see [Translations](README.md#translations).
+Thanks for wanting to help. This page covers reporting problems, building RomP, and sending a change. To help translate RomP you don't need any of it: see [Translations](docs/development.md#translations).
 
 ## Reporting a bug or suggesting something
 
@@ -33,7 +33,7 @@ RomP is a Rust workspace under `crates/`:
 
 ## Checks
 
-`make check` runs the same checks as CI: formatting, Clippy, tests, [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), [typos](https://github.com/crate-ci/typos), [actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://github.com/zizmorcore/zizmor).
+`make check` runs the same checks as CI: documentation (`make docs-check`), formatting, Clippy, tests, [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), [typos](https://github.com/crate-ci/typos), [actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://github.com/zizmorcore/zizmor).
 
 `make file-sizes` checks the staged size of every tracked file. The limit is 5 MiB per file to catch accidental additions such as game images and release archives. It also runs as part of `make check`.
 

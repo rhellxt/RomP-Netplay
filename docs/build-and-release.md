@@ -26,10 +26,13 @@ The script detects that and warns. They are fine for local use; to publish, pref
    upstream version is brought in.
 2. In `CHANGELOG.md`, add the section `## [0.25.0-netplay.N] - YYYY-MM-DD`; it becomes the release
    notes.
-3. In [release-notes.md](release-notes.md), turn *Unreleased* into the section `## netplay.N`, with its
-   row in the table.
+3. In [release-notes.md](release-notes.md), turn *Unreleased* into the section `## netplay.N`, with the
+   date, a one-line summary and the commit links (`git log --oneline <previous tag>..`). Add its row to
+   the table and leave a new, empty *Unreleased*.
 4. Update the version badge in `README.md`.
 5. Commit, push and wait for a green CI on `main`.
+6. When the release finishes, set its status in the table of `release-notes.md`: published, with the
+   link, or not published, with the reason in its section.
 
 ## Publishing
 

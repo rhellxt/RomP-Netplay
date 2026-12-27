@@ -1,55 +1,50 @@
 # RomP Netplay: project guide for AI models
 
-The main instruction file. It holds only the essentials; details live in `docs/*.md` and should be
-read **only when the task calls for them** (see the [index](#documentation-index)).
+Loaded in full on every turn, so it holds only what every task needs. The rest is in `docs/*.md`:
+read a page **only when the task calls for it** ([index](#documentation-index)).
 
 ## What it is
 
-A desktop app in Rust (Linux and Windows; the code also builds on macOS) that plays the library of a
-[RomM](https://romm.app) server. It is a fork of [RomP](https://github.com/RompEmu/RomP) that adds
-**Netplay over WebRTC streaming**: the Host runs the game and streams H.264 video and Opus audio;
+A Rust desktop app (Linux and Windows; it also builds on macOS) that plays the library of a RomM
+server. It is a fork of RomP that adds **Netplay over WebRTC streaming**: the Host runs the game and streams H.264 video and Opus audio;
 the Guests, in another RomP or in a browser, only watch and send their controls. There is no
 lockstep or rollback.
 
 - Repository: `rhellxt/RomP-Netplay`, main branch `main`. Upstream: `RompEmu/RomP`.
 - Version: `version` in `Cargo.toml` + `NETPLAY_VERSION` in `crates/romp-netplay/src/lib.rs`
   (e.g. `0.25.0-netplay.25`).
-- Status: active prototype. License: GPL-3.0-or-later.
+
+## Spending few tokens
+
+Source files here reach 220 KB (about 55,000 tokens): opening one whole costs more than all of `docs/`.
+
+1. **Search, then read a range.** Get the file and symbol from [docs/code-map.md](docs/code-map.md),
+   `grep -n` it and read about 150 lines around it. Read whole files only below 500 lines.
+2. **Keep long output out of the context:**
+   `mkdir -p logs; <command> >logs/last.log 2>&1 && echo ok || { tail -n 40 logs/last.log; false; }`
+3. **Check the crate you changed.** `make check` is for large changes.
+4. **In `CHANGELOG.md` and `docs/release-notes.md`, read only the unreleased part:**
+   `sed -n '/^## \[\?Unreleased/,/^## \[\?[0-9n]/p' <file>`
+5. **Don't open** what `.geminiignore` lists (lock file, translations, vendored code); `grep` it.
+6. `git diff --stat` before a full diff; `gh run view <id> --log-failed | tail -n 60` for CI. Don't
+   read again what is already in the context.
 
 ## Commands
 
 | Goal | Command |
 |---|---|
-| Install the whole environment (Ubuntu/Debian) | `scripts/install-environment.sh` (`--dev` adds the checking tools) |
-| Check the environment without installing | `scripts/install-environment.sh --check` |
+| Install the environment (Ubuntu/Debian) | `scripts/install-environment.sh --dev` (`--check` only checks) |
 | Build and open | `scripts/build.sh --run` |
 | Build and package into `dist/` | `scripts/build.sh` |
-| Publish a release through CI (recommended) | `scripts/create-release.sh --ci` |
-| Publish a release from the local `dist/` | `scripts/create-release.sh` |
-| Rehearse a release | `scripts/create-release.sh --dry-run` |
+| Publish a release | `scripts/create-release.sh --ci` (`--dry-run` rehearses); read `docs/build-and-release.md` first |
 | Netplay tests | `ROMP_NETPLAY_DISABLE_HW=1 cargo test -p romp-netplay --locked` |
 | Quick check | `cargo fmt --all --check && cargo clippy -p <crate> --all-targets --locked -- -D warnings` |
+| Documentation check | `make docs-check` |
 | Everything CI checks | `LC_ALL=C ROMP_NETPLAY_DISABLE_HW=1 make check` |
 
-Tests need `ROMP_NETPLAY_DISABLE_HW=1` on computers with a GPU: two H.264 tests expect the first
-frame at once, and the GPU encoder delivers it late. `LC_ALL=C` keeps the translation templates in
-the same order as CI.
-
-## Code map
-
-| Path | Role |
-|---|---|
-| `crates/romp-app` | Interface (Slint, in `ui/`), RomM, library, saves, updates, Netplay screens |
-| `crates/romp-runner` | Sandboxed child process that loads the emulator (libretro core) |
-| `crates/romp-proto` | Messages and shared memory (frames and audio) between app and runner |
-| `crates/romp-netplay` | Socket.IO signaling, WebRTC, encoding, remote controls, voice |
-| `crates/romp-libretro`, `crates/romp-cheevos` | libretro API; RetroAchievements (bundled rcheevos) |
-| `scripts/` | Environment, build, release and the RomM server patch |
-| `packaging/`, `Makefile`, `.github/workflows/` | Packages, build targets and CI |
-
-Netplay entry points: `crates/romp-app/src/play.rs` (Host, inside the game),
-`crates/romp-app/src/netplay_guest.rs` (Guest), `crates/romp-app/src/app/game.rs` (lobby),
-`crates/romp-netplay/src/{host,guest,media,signaling}.rs`.
+`ROMP_NETPLAY_DISABLE_HW=1` is needed on computers with a GPU: two H.264 tests expect the first frame
+at once, and the GPU encoder delivers it late. `LC_ALL=C` keeps the translation templates in the same
+order as CI.
 
 ## Invariants
 
@@ -73,9 +68,9 @@ Netplay entry points: `crates/romp-app/src/play.rs` (Host, inside the game),
 On every code change, without asking:
 
 1. Run checks in proportion to the change (table above).
-2. In the same batch, update the documentation it affects: `docs/*.md`, this file, `README.md` and,
-   if users would notice the change, the `[Unreleased]` section of `CHANGELOG.md`. Every change also
-   goes in the [release notes](#release-notes-automatic).
+2. In the same batch, update the documentation it affects: `docs/*.md`, this file, `README.md`, the
+   [release notes](#release-notes-automatic) and, if users would notice the change, `[Unreleased]` in
+   `CHANGELOG.md`.
 3. Make **small commits**, one subject each, with an imperative title that says what changes. Add
    files by name; don't use `git add -A`.
 4. Run `git pull --rebase` and `git push`.
@@ -83,107 +78,66 @@ On every code change, without asking:
 
 Don't add a co-author or any other credit for an AI tool or model to commits (`CONTRIBUTING.md`).
 
+### Improving this documentation (automatic)
+
+Before finishing any task: did something take several searches, was a page wrong, did the developer
+correct you, or did a command fail for a reason that isn't obvious? If so, record it in the same
+batch, without asking, so the next session doesn't pay for it again; otherwise change nothing.
+[docs/documentation.md](docs/documentation.md) says where each fact goes and how to keep it short.
+`make docs-check` enforces the size limits, links and code map, and CI runs it.
+
 ### After fixing a problem (automatic)
 
-A fix isn't finished until the documentation matches it. In the same batch as the fix:
-
-1. In [Known problems](docs/troubleshooting.md#known-problems), remove the entry if nobody is affected
-   any more. If older versions still are, keep it and say which version fixes it and what those users
-   have to do. Update the "Checked on" date after checking the other entries too.
-2. Correct the symptom tables in `docs/troubleshooting.md`, and the short one in `README.md`, if the
-   cause or the remedy changed.
-3. Update the `docs/*.md` page that describes the behavior. Change this file only if a rule, command,
-   path or invariant changed; if the problem could come back, add an invariant.
-4. Add the fix to `[Unreleased]` in `CHANGELOG.md` if users would notice it.
-
-A problem found but not fixed goes in Known problems too, with its cause and a workaround. Only call
-something fixed after checking it; until then, write what is still missing.
+A fix isn't finished until the documentation matches it: follow
+[After fixing a problem](docs/documentation.md#after-fixing-a-problem) in the same batch. A problem
+found but not fixed goes in [Known problems](docs/troubleshooting.md#known-problems), with its cause
+and a workaround. Only call something fixed after checking it; until then, write what is missing.
 
 ### Release notes (automatic)
 
-`docs/release-notes.md` is the project's timeline: every version and every change, internal ones
-included. `CHANGELOG.md` has only what users notice in published versions.
+`docs/release-notes.md` records every change, internal ones included; `CHANGELOG.md` has only what
+users notice. With each change, add a line under *Unreleased* in the release notes: the area in bold,
+then what changed in plain words. Related commits share one line; corrections to unreleased work
+don't need their own. Raising the version: [Version](docs/build-and-release.md#version).
 
-1. **With each change**, add a line under *Unreleased*: the area in bold, then what changed in plain
-   words. Related commits share one line; corrections to unreleased work don't need their own.
-2. **When raising `NETPLAY_VERSION`**, turn *Unreleased* into `## netplay.N` with the date and a one-line
-   summary, add the commit links (`git log --oneline <previous tag>..`), add its row to the table and
-   leave a new, empty *Unreleased*.
-3. **When the release finishes**, set its status in the table: published, with the link, or not
-   published, with the reason in its section.
+### Code (Rust and scripts)
 
-`scripts/create-release.sh` refuses a version that has no section there.
+Follow [.agents/rules/rust.md](.agents/rules/rust.md). Antigravity loads it when you work on those
+files; in any other tool, read it before writing code. In short: the process must not abort, every
+failure has a fallback, every network wait has a timeout, and logs go through `tracing`.
 
-### Branches and pull requests (automatic)
+### Branches
 
-- Small changes go straight to `main`. Use a branch for long or risky work, or when asked to.
-- The model opens the PR, reviews its own diff, follows CI, fixes failures and merges with
-  `gh pr merge --squash --delete-branch` once CI is green, without consulting the developer. In this
-  fork that replaces the rule about agents opening PRs that `CONTRIBUTING.md` inherited from
-  upstream. PRs to `RompEmu/RomP` still follow the rule there.
-- GitHub doesn't let authors approve their own PRs. If branch protection requires someone else's
-  approval, say so; don't work around the protection.
-
-### Conflicts
-
-Resolve them yourself, keeping the intent of both sides, and run the tests afterwards. For
-`Cargo.lock` and `.pot` files, generate the file again instead of editing the conflict markers.
+Small changes go straight to `main`. For long or risky work, use a branch and a PR that you open,
+review and merge yourself: [Pull requests](docs/development.md#pull-requests).
 
 ### When to ask
 
-Ask the developer, through a prompt with options and a recommendation, only when there is a real
-decision to make: product behavior, a compatibility break, data loss, a conflict whose two sides
-can't coexist, or publishing a release nobody asked for. A technical detail with a conventional
-solution is no reason to ask.
+Ask the developer, through a prompt with options and a recommendation, only for a real decision:
+product behavior, a compatibility break, data loss, a conflict whose two sides can't coexist, or
+publishing a release nobody asked for. A technical detail with a conventional solution isn't one.
 
 ### Limits
 
 - Never `push --force` to `main`, never move published tags, never discard someone else's work.
 - Never put tokens (`rmm_...`), passwords, keys or private addresses in commits or logs.
 
-### Robustness: the process must not abort
-
-- New production code doesn't use `unwrap()`, `expect()`, `panic!` or unchecked indexing on external
-  data. Return a `Result` and handle it where something can be done about it.
-- Anything that can fail (network, GPU, audio, disk, external process) needs a **fallback** or a
-  handled error that keeps the app open. Models to follow: GPU → OpenH264 in `media.rs`; RomM's ICE
-  servers → public STUN in `host.rs`; no sound output → muted Guest in `netplay_guest.rs`.
-- One Guest failing doesn't take down the room; Netplay failing doesn't take down the game.
-- Put a timeout on every network wait.
-- A fallback doesn't hide the error: log it and, if the user would notice the effect, show it.
-- In scripts, an optional step warns and goes on; a required step stops with a clear message. A
-  failed build is never published.
-
-### Logs
-
-- Use `tracing` (`error!`, `warn!`, `info!`, `debug!`), never `println!`.
-- `error!`: what was asked for didn't happen. `warn!`: a fallback or degradation. `info!`: a change
-  of state (room opened, peer connected, encoder chosen). `debug!`: repetitive, per packet.
-- Put context in fields (`peer_sid`, `room`, `error = %err`). No per-frame logging at `info`.
-- Scripts write to `logs/` (ignored by git) through `scripts/lib/common.sh`.
-
 ## Language
 
 Everything in the repository is in **English**: documentation, code, comments, log messages, script
 output and commit messages. Talk to the developer in the chat in Brazilian Portuguese.
 
-## Keeping this documentation
-
-- This file **must not exceed 40,000 characters** (`wc -m GEMINI.md`). When it grows, move detail to
-  `docs/` and leave one line and the link here.
-- Every new document in `docs/` goes in the index below.
-- Document what the code does, checked against the code, not what is intended.
-
 ## Documentation index
 
 | Document | Read it to |
 |---|---|
-| [docs/installation.md](docs/installation.md) | install the environment or the app, on any system |
-| [docs/architecture.md](docs/architecture.md) | understand processes, IPC, the sandbox, data on disk |
+| [docs/code-map.md](docs/code-map.md) | find which crate, file and symbol to open |
 | [docs/netplay.md](docs/netplay.md) | work on signaling, WebRTC, encoding, voice or controls |
-| [docs/romm-server.md](docs/romm-server.md) | set up RomM, the patch, TURN or the web lobby |
-| [docs/development.md](docs/development.md) | test, translate, use environment variables |
-| [docs/build-and-release.md](docs/build-and-release.md) | build packages, version, publish, understand CI |
+| [docs/architecture.md](docs/architecture.md) | understand processes, IPC, the sandbox, data on disk |
+| [docs/development.md](docs/development.md) | run it locally, translate, use environment variables, handle PRs and conflicts, merge upstream |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | diagnose a problem; known problems |
-| [docs/release-notes.md](docs/release-notes.md) | see or record what changed, version by version |
-| [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | see history, privacy, contributing |
+| [docs/build-and-release.md](docs/build-and-release.md) | build packages, version, publish, understand CI |
+| [docs/documentation.md](docs/documentation.md) | write or shorten documentation, or record a fix |
+| [docs/installation.md](docs/installation.md) | install the environment or the app, on any system |
+| [docs/romm-server.md](docs/romm-server.md) | set up RomM, the patch, TURN or the web lobby |
+| [docs/release-notes.md](docs/release-notes.md) | record a change; see what changed, version by version |

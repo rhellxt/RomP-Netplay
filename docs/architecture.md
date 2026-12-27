@@ -22,16 +22,7 @@ flowchart LR
 RomM only introduces the players and relays chat. Video, audio, voice and controls go straight
 between Host and Guest, or through a TURN server when the network doesn't allow a direct connection.
 
-## Crates
-
-| Crate | Responsibility | Main files |
-|---|---|---|
-| `romp-app` | Window, library, RomM, saves, downloads, updates, Netplay screens | `app.rs`, `play.rs`, `session.rs`, `romm/client.rs`, `store.rs`, `ui/*.slint` |
-| `romp-runner` | Loads the libretro core, renders (OpenGL/Vulkan), sends frames and sound | `main.rs`, `sandbox*.rs`, `hw_gl.rs`, `hw_vulkan.rs` |
-| `romp-proto` | `AppMsg`, `RunnerMsg`, `PadState`, shared memory | `msg.rs`, `frame.rs`, `audio.rs` |
-| `romp-netplay` | All of Netplay that doesn't depend on the interface | see [netplay.md](netplay.md) |
-| `romp-libretro` | Binding to the libretro API and its VFS | `lib.rs`, `vfs.rs` |
-| `romp-cheevos` | RetroAchievements through the bundled rcheevos | `lib.rs` |
+The crates and their main files are in the [code map](code-map.md).
 
 ## A game from start to finish
 
